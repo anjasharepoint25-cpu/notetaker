@@ -1,0 +1,198 @@
+"""Run a meeting through: transcribe -> write MoM -> export files."""
+
+from __future__ import annotations
+
+import json
+import threading
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+from . import store
+from .claude_code import generate_minutes_via_claude_code
+from .export import to_docx, to_pdf
+from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
+from .transcribe import Segment, merge_tracks, remove_echo, transcribe, transcript_text
+
+_transcribe_lock = threading.Lock()  # one transcription at a time (memory-heavy)
+
+
+def save_minutes(meeting_id: str, markdown: str) -> None:
+    folder = store.meeting_dir(meeting_id)
+    (folder / "minutes.md").write_text(markdown, encoding="utf-8")
+    to_docx(markdown, folder / "minutes.docx")
+    to_pdf(markdown, folder / "minutes.pdf")
+
+
+def write_minutes(meeting_id: str, language: Language) -> None:
+    meta = store.read_meta(meeting_id)
+    folder = store.meeting_dir(meeting_id)
+    transcript = (folder / "transcript.txt").read_text(encoding="utf-8")
+    store.update_meta(
+        meeting_id,
+        status="minutes",
+        progress=0.0,
+        message="Writing the minutes…",
+        language=language,
+        error=None,
+    )
+    # use the newest Names & terms too, so fixing a name and rewriting works
+    glossary = list(dict.fromkeys((meta.get("glossary") or []) + store.read_glossary()))
+    if store.read_engine() == "claude_code":
+        minutes = generate_minutes_via_claude_code(
+            transcript, meta["title"], language, glossary
+        )
+    else:
+        minutes = generate_minutes(
+            transcript,
+            meta["title"],
+            language,
+            glossary,
+            api_key=store.read_api_key(),
+        )
+    (folder / "minutes.json").write_text(
+        minutes.model_dump_json(indent=2), encoding="utf-8"
+    )
+    save_minutes(
+        meeting_id,
+        minutes_markdown(
+            minutes,
+            meta["date"],
+            language,
+            float(meta.get("duration") or 0),
+            exact_time=not meta.get("source_file"),  # uploads: date is upload time
+        ),
+    )
+    store.update_meta(meeting_id, status="done", progress=1.0, message="Ready")
+
+
+Track = tuple[Path, str]  # (audio file, source label such as "Room" or "")
+
+
+def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
+    folder = store.meeting_dir(meeting_id)
+    meta = store.read_meta(meeting_id)
+    try:
+        store.update_meta(
+            meeting_id,
+            status="waiting",
+            message="Waiting for another meeting to finish…",
+        )
+        tracks = [(p, label) for p, label in tracks if p.exists() and p.stat().st_size]
+        if not tracks:
+            store.update_meta(meeting_id, status="error", error="Nothing was recorded.")
+            return
+        per_track: dict[str, list[Segment]] = {}
+        with _transcribe_lock:
+            store.update_meta(
+                meeting_id,
+                status="transcribing",
+                progress=0.0,
+                message="Preparing the audio…",
+            )
+            for n, (path, label) in enumerate(tracks):
+
+                def progress(fraction: float, message: str, n: int = n) -> None:
+                    overall = (n + fraction) / len(tracks)
+                    store.update_meta(
+                        meeting_id, progress=round(overall, 3), message=message
+                    )
+
+                segs = transcribe(
+                    str(path),
+                    list(
+                        dict.fromkeys(
+                            (meta.get("glossary") or []) + store.read_glossary()
+                        )
+                    ),
+                    progress=progress,
+                )
+                for seg in segs:
+                    seg.source = label
+                per_track[label] = segs
+        if "Online" in per_track:
+            for local in ("Room", "Me"):
+                if local in per_track:
+                    per_track[local] = remove_echo(
+                        per_track[local], per_track["Online"]
+                    )
+        segments = merge_tracks(list(per_track.values()))
+        save_transcript(meeting_id, segments)
+        if not segments:
+            store.update_meta(
+                meeting_id,
+                status="error",
+                error="No speech was found in this recording.",
+            )
+            return
+        write_minutes(meeting_id, language)
+    except MinutesError as exc:
+        store.update_meta(meeting_id, status="error", error=str(exc))
+    except Exception as exc:  # show any failure on screen instead of hanging
+        (folder / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
+        store.update_meta(
+            meeting_id, status="error", error=f"Something went wrong: {exc}"
+        )
+
+
+def start_processing(meeting_id: str, tracks: list[Track], language: Language) -> None:
+    store.update_meta(meeting_id, status="queued", message="Starting…", error=None)
+    threading.Thread(
+        target=process, args=(meeting_id, tracks, language), daemon=True
+    ).start()
+
+
+def save_transcript(meeting_id: str, segments: list[Segment]) -> None:
+    folder = store.meeting_dir(meeting_id)
+    (folder / "transcript.json").write_text(
+        json.dumps([s.to_dict() for s in segments], ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (folder / "transcript.txt").write_text(transcript_text(segments), encoding="utf-8")
+    duration = segments[-1].end if segments else 0.0
+    languages = sorted({s.language for s in segments if s.language})
+    store.update_meta(meeting_id, duration=duration, languages=languages)
+
+
+def create_meeting(
+    title: str, filename: str, data_path: Path, language: Language, glossary: list[str]
+) -> str:
+    """Register an uploaded recording and start processing it in the background."""
+    title = title.strip() or Path(filename).stem or "Meeting"
+    meeting_id = store.new_meeting_id(title)
+    folder = store.meeting_dir(meeting_id)
+    folder.mkdir(parents=True, exist_ok=False)
+    suffix = Path(filename).suffix.lower()[:8] or ".audio"
+    audio_path = folder / f"recording{suffix}"
+    data_path.replace(audio_path)
+    store.write_meta(
+        meeting_id,
+        {
+            "id": meeting_id,
+            "title": title,
+            "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "source_file": filename,
+            "language": language,
+            "glossary": glossary,
+            "status": "queued",
+            "progress": 0.0,
+            "message": "Starting…",
+            "error": None,
+        },
+    )
+    start_processing(meeting_id, [(audio_path, "")], language)
+    return meeting_id
+
+
+def regenerate(meeting_id: str, language: Language) -> None:
+    def run() -> None:
+        try:
+            write_minutes(meeting_id, language)
+        except MinutesError as exc:
+            store.update_meta(meeting_id, status="error", error=str(exc))
+        except Exception as exc:
+            store.update_meta(
+                meeting_id, status="error", error=f"Something went wrong: {exc}"
+            )
+
+    threading.Thread(target=run, daemon=True).start()

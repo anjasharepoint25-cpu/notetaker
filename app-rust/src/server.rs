@@ -1,0 +1,318 @@
+//! Local web server for the page: the same /api endpoints as the Python app.
+
+use crate::{minutes, pipeline, recorder, store};
+use axum::extract::{DefaultBodyLimit, Multipart, Path};
+use axum::http::{header, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::Write;
+
+pub const ADDR: &str = "127.0.0.1:8777";
+const PAGE: &str = include_str!("../../src/notetaker/static/index.html");
+
+type ApiResult<T> = Result<T, (StatusCode, Json<Value>)>;
+
+fn err(code: StatusCode, detail: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (code, Json(json!({"detail": detail.into()})))
+}
+
+fn locked(status: &str) -> bool {
+    pipeline::BUSY.contains(&status) || status == "recording"
+}
+
+fn meta_or_404(id: &str) -> ApiResult<store::Meta> {
+    store::read_meta(id).map_err(|_| err(StatusCode::NOT_FOUND, "Meeting not found"))
+}
+
+fn status_of(meta: &store::Meta) -> &str {
+    meta.get("status").and_then(|s| s.as_str()).unwrap_or("")
+}
+
+fn check_language(language: &str) -> ApiResult<()> {
+    if language == "id" || language == "en" {
+        Ok(())
+    } else {
+        Err(err(StatusCode::UNPROCESSABLE_ENTITY, "Unknown language"))
+    }
+}
+
+/// Run blocking work (files, processes) off the async threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.expect("task panicked")
+}
+
+pub fn router() -> Router {
+    Router::new()
+        .route("/", get(|| async { Html(PAGE) }))
+        .route("/api/meetings", get(meetings).post(upload))
+        .route("/api/meetings/{id}", get(meeting).delete(delete))
+        .route("/api/meetings/{id}/minutes", put(edit_minutes))
+        .route("/api/meetings/{id}/regenerate", post(regenerate))
+        .route("/api/meetings/{id}/download/{kind}", get(download))
+        .route("/api/recording", get(recording_status).post(start_recording))
+        .route("/api/recording/stop", post(stop_recording))
+        .route("/api/recording/check", get(recording_check))
+        .route("/api/settings", get(get_settings))
+        .route("/api/settings/key", put(put_key))
+        .route("/api/settings/engine", put(put_engine))
+        .route("/api/glossary", get(get_glossary).put(put_glossary))
+        .route("/api/clipboard", post(clipboard))
+        .layer(DefaultBodyLimit::disable())
+}
+
+/// Start the server in the background; returns once it is listening.
+pub fn spawn() -> anyhow::Result<()> {
+    pipeline::mark_interrupted();
+    recorder::recover_interrupted();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let listener = rt.block_on(tokio::net::TcpListener::bind(ADDR))?;
+    std::thread::spawn(move || {
+        rt.block_on(async move {
+            let _ = axum::serve(listener, router()).await;
+        })
+    });
+    Ok(())
+}
+
+async fn meetings() -> Json<Vec<store::Meta>> {
+    Json(blocking(store::list_meetings).await)
+}
+
+async fn upload(mut form: Multipart) -> ApiResult<Json<Value>> {
+    let (mut title, mut language, mut filename) = (String::new(), "id".to_string(), String::from("recording"));
+    let mut saved: Option<tempfile::TempPath> = None;
+    let bad = |e: axum::extract::multipart::MultipartError| err(StatusCode::BAD_REQUEST, e.body_text());
+    while let Some(mut field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "title" => title = field.text().await.map_err(bad)?,
+            "language" => language = field.text().await.map_err(bad)?,
+            "file" => {
+                if let Some(name) = field.file_name() {
+                    filename = name.to_string();
+                }
+                let fail = |e: std::io::Error| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+                std::fs::create_dir_all(store::home()).map_err(fail)?;
+                let mut tmp = tempfile::Builder::new().suffix(".upload").tempfile_in(store::home()).map_err(fail)?;
+                while let Some(chunk) = field.chunk().await.map_err(bad)? {
+                    tmp.write_all(&chunk).map_err(fail)?;
+                }
+                tmp.flush().map_err(fail)?;
+                saved = Some(tmp.into_temp_path());
+            }
+            _ => {}
+        }
+    }
+    check_language(&language)?;
+    let tmp = saved.ok_or_else(|| err(StatusCode::UNPROCESSABLE_ENTITY, "No file was sent"))?;
+    let id = blocking(move || {
+        let path = tmp.keep()?;
+        pipeline::create_meeting(&title, &filename, &path, &language)
+    })
+    .await
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(json!({"id": id})))
+}
+
+async fn meeting(Path(id): Path<String>) -> ApiResult<Json<store::Meta>> {
+    blocking(move || {
+        let mut meta = meta_or_404(&id)?;
+        let folder = store::meeting_dir(&id).map_err(|_| err(StatusCode::NOT_FOUND, "Meeting not found"))?;
+        for (key, name) in [("transcript", "transcript.txt"), ("minutes", "minutes.md")] {
+            meta.insert(key.into(), json!(std::fs::read_to_string(folder.join(name)).unwrap_or_default()));
+        }
+        Ok(Json(meta))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct MinutesEdit {
+    markdown: String,
+}
+
+async fn edit_minutes(Path(id): Path<String>, Json(body): Json<MinutesEdit>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        meta_or_404(&id)?;
+        pipeline::save_minutes(&id, &body.markdown).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        Ok(Json(json!({"status": "saved"})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Regenerate {
+    language: String,
+}
+
+async fn regenerate(Path(id): Path<String>, Json(body): Json<Regenerate>) -> ApiResult<Json<Value>> {
+    check_language(&body.language)?;
+    blocking(move || {
+        let meta = meta_or_404(&id)?;
+        if locked(status_of(&meta)) {
+            return Err(err(StatusCode::CONFLICT, "This meeting is still being processed"));
+        }
+        let folder = store::meeting_dir(&id).map_err(|_| err(StatusCode::NOT_FOUND, "Meeting not found"))?;
+        if !folder.join("transcript.txt").exists() {
+            return Err(err(StatusCode::BAD_REQUEST, "There is no transcript yet"));
+        }
+        let _ = store::update_meta(&id, &[
+            ("status", json!("minutes")),
+            ("message", json!("Writing the minutes…")),
+            ("error", Value::Null),
+        ]);
+        pipeline::regenerate(&id, &body.language);
+        Ok(Json(json!({"status": "started"})))
+    })
+    .await
+}
+
+async fn download(Path((id, kind)): Path<(String, String)>) -> ApiResult<Response> {
+    blocking(move || {
+        let meta = meta_or_404(&id)?;
+        let (name, label, mime) = match kind.as_str() {
+            "docx" => ("minutes.docx", "MoM", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            "pdf" => ("minutes.pdf", "MoM", "application/pdf"),
+            "md" => ("minutes.md", "MoM", "text/markdown; charset=utf-8"),
+            "transcript" => ("transcript.txt", "Transcript", "text/plain; charset=utf-8"),
+            _ => return Err(err(StatusCode::NOT_FOUND, "Unknown file")),
+        };
+        let path = store::meeting_dir(&id).map_err(|_| err(StatusCode::NOT_FOUND, "Meeting not found"))?.join(name);
+        let data = std::fs::read(&path).map_err(|_| err(StatusCode::NOT_FOUND, "File not ready yet"))?;
+        let title = meta.get("title").and_then(|t| t.as_str()).unwrap_or("");
+        let slug = match store::slugify(title) {
+            s if s.is_empty() => "meeting".to_string(),
+            s => s,
+        };
+        let ext = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("");
+        let nice = format!("{label} - {slug}.{ext}");
+        let disposition = format!("attachment; filename=\"{nice}\"");
+        Ok(([(header::CONTENT_TYPE, mime.to_string()), (header::CONTENT_DISPOSITION, disposition)], data).into_response())
+    })
+    .await
+}
+
+async fn delete(Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        let meta = meta_or_404(&id)?;
+        if locked(status_of(&meta)) {
+            return Err(err(StatusCode::CONFLICT, "This meeting is still being processed"));
+        }
+        let folder = store::meeting_dir(&id).map_err(|_| err(StatusCode::NOT_FOUND, "Meeting not found"))?;
+        std::fs::remove_dir_all(folder).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        Ok(Json(json!({"status": "deleted"})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct RecordIn {
+    #[serde(default)]
+    title: String,
+    mode: String,
+    #[serde(default = "default_language")]
+    language: String,
+}
+
+fn default_language() -> String {
+    "id".into()
+}
+
+async fn start_recording(Json(body): Json<RecordIn>) -> ApiResult<Json<Value>> {
+    check_language(&body.language)?;
+    blocking(move || recorder::start(&body.title, &body.mode, &body.language))
+        .await
+        .map(|id| Json(json!({"id": id})))
+        .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))
+}
+
+async fn recording_status() -> Json<Value> {
+    Json(blocking(recorder::status).await)
+}
+
+async fn stop_recording() -> ApiResult<Json<Value>> {
+    blocking(recorder::stop).await.map(|id| Json(json!({"id": id}))).map_err(|e| err(StatusCode::BAD_REQUEST, e.0))
+}
+
+async fn recording_check() -> Json<Value> {
+    Json(blocking(recorder::permission_check).await)
+}
+
+fn settings() -> Value {
+    let engine = store::read_engine();
+    let has_key = !store::read_api_key().is_empty();
+    let has_cc = minutes::find_claude().is_some();
+    let ready = if engine == "claude_code" { has_cc } else { has_key };
+    json!({"engine": engine, "has_key": has_key, "has_claude_code": has_cc, "ready": ready})
+}
+
+async fn get_settings() -> Json<Value> {
+    Json(blocking(settings).await)
+}
+
+#[derive(Deserialize)]
+struct KeyIn {
+    key: String,
+}
+
+async fn put_key(Json(body): Json<KeyIn>) -> ApiResult<Json<Value>> {
+    if body.key.trim().is_empty() {
+        return Err(err(StatusCode::BAD_REQUEST, "Please paste a key"));
+    }
+    blocking(move || {
+        store::write_api_key(&body.key).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let _ = store::write_engine("api_key");
+        Ok(Json(settings()))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct EngineIn {
+    engine: String,
+}
+
+async fn put_engine(Json(body): Json<EngineIn>) -> ApiResult<Json<Value>> {
+    if body.engine != "claude_code" && body.engine != "api_key" {
+        return Err(err(StatusCode::UNPROCESSABLE_ENTITY, "Unknown engine"));
+    }
+    blocking(move || {
+        let _ = store::write_engine(&body.engine);
+        Ok(Json(settings()))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Glossary {
+    words: Vec<String>,
+}
+
+async fn get_glossary() -> Json<Value> {
+    Json(json!({"words": blocking(store::read_glossary).await}))
+}
+
+async fn put_glossary(Json(body): Json<Glossary>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        store::write_glossary(&body.words).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        Ok(Json(json!({"words": store::read_glossary()})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct ClipIn {
+    text: String,
+}
+
+async fn clipboard(Json(body): Json<ClipIn>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_text(body.text))
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        Ok(Json(json!({"status": "copied"})))
+    })
+    .await
+}

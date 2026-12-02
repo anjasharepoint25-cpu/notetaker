@@ -1,0 +1,626 @@
+//! Speech to text for meetings in English, Indonesian, or a mix of both.
+//!
+//! How it works (same idea as the first version of the app):
+//! 1. Cut the audio into utterances at pauses.
+//! 2. Recognise the language of each utterance (cheaply: only as much audio
+//!    as the utterance needs is encoded).
+//! 3. Join neighbouring utterances of the same language into ~30 s windows and
+//!    write them down with that language fixed, so Whisper never "translates".
+//! 4. Split the result into sentences and drop invented phrases.
+
+use crate::audio::SAMPLE_RATE;
+use anyhow::{anyhow, Result};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::OnceLock;
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
+
+const FRAME_SECONDS: f32 = 0.03;
+const MIN_PAUSE_SECONDS: f32 = 0.3;
+const MIN_PIECE_SECONDS: f32 = 1.5;
+const MAX_PIECE_SECONDS: f32 = 30.0;
+
+/// Phrases Whisper tends to invent on silence or noise (from its training videos).
+const HALLUCINATIONS: &[&str] = &[
+    "thank you for watching",
+    "thanks for watching",
+    "terima kasih telah menonton",
+    "terima kasih sudah menonton",
+    "jangan lupa subscribe",
+    "like and subscribe",
+    "sampai jumpa di video",
+    "subtitles by",
+    "amara org",
+];
+
+const MIXED_LANGUAGE_HINT: &str = "Rapat ini campuran Bahasa Indonesia dan English. \
+Kita perlu follow up sama client minggu depan, oke? Let's finalize the timeline dulu.";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Segment {
+    pub start: f32,
+    pub end: f32,
+    pub text: String,
+    pub language: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+pub type Progress<'a> = &'a dyn Fn(f32, &str);
+
+// ---------------------------------------------------------------------------
+// Cutting audio into utterances
+
+fn frame_energy(audio: &[f32]) -> (Vec<f32>, usize) {
+    let frame = ((FRAME_SECONDS * SAMPLE_RATE as f32) as usize).max(1);
+    let energy = audio
+        .chunks_exact(frame)
+        .map(|c| (c.iter().map(|x| x * x).sum::<f32>() / frame as f32).sqrt())
+        .collect();
+    (energy, frame)
+}
+
+fn percentile(values: &[f32], p: f32) -> f32 {
+    let mut v = values.to_vec();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let idx = ((v.len() - 1) as f32 * p / 100.0).round() as usize;
+    v[idx.min(v.len() - 1)]
+}
+
+/// (start, end) sample ranges, one per utterance, cut at pauses.
+pub fn split_points(audio: &[f32]) -> Vec<(usize, usize)> {
+    let total = audio.len();
+    if total == 0 {
+        return vec![];
+    }
+    let (energy, frame) = frame_energy(audio);
+    if energy.is_empty() {
+        return vec![(0, total)];
+    }
+    let floor = percentile(&energy, 10.0);
+    let loud = percentile(&energy, 90.0);
+    let threshold = (floor * 4.0).min(loud * 0.25).max(0.005);
+    let quiet: Vec<bool> = energy.iter().map(|e| *e < threshold).collect();
+    let min_run = (MIN_PAUSE_SECONDS / FRAME_SECONDS) as usize;
+
+    let mut cuts = vec![0usize];
+    let mut i = 0;
+    while i < quiet.len() {
+        if quiet[i] {
+            let mut j = i;
+            while j < quiet.len() && quiet[j] {
+                j += 1;
+            }
+            if j - i >= min_run {
+                cuts.push(((i + j) / 2) * frame);
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    cuts.push(total);
+
+    // join pieces too short to recognise reliably
+    let min_piece = (MIN_PIECE_SECONDS * SAMPLE_RATE as f32) as usize;
+    let mut merged: Vec<(usize, usize)> = vec![];
+    let mut pending = 0;
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if b <= a {
+            continue;
+        }
+        if b - pending < min_piece && b != total {
+            continue;
+        }
+        if b == total && b - pending < min_piece && !merged.is_empty() {
+            break; // a short bit at the very end joins the piece before it
+        }
+        merged.push((pending, b));
+        pending = b;
+    }
+    if pending < total {
+        match merged.last_mut() {
+            Some(last) => last.1 = total,
+            None => merged.push((0, total)),
+        }
+    }
+
+    // cut pieces that are too long at their quietest moment
+    let max_len = (MAX_PIECE_SECONDS * SAMPLE_RATE as f32) as usize;
+    let mut out = vec![];
+    for (mut a, b) in merged {
+        while b - a > max_len {
+            let (lo, hi) = (a + max_len / 2, a + max_len);
+            let sub = &energy[(lo / frame).min(energy.len())..(hi / frame).min(energy.len())];
+            let cut = if sub.is_empty() {
+                hi
+            } else {
+                let k = sub
+                    .iter()
+                    .enumerate()
+                    .min_by(|x, y| x.1.partial_cmp(y.1).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|(k, _)| k)
+                    .unwrap_or(0);
+                lo + k * frame
+            };
+            out.push((a, cut));
+            a = cut;
+        }
+        out.push((a, b));
+    }
+    out
+}
+
+pub fn build_prompt(glossary: &[String]) -> String {
+    // Earlier text is deliberately left out: if it is in the other language,
+    // it pushes Whisper to translate.
+    let mut p = MIXED_LANGUAGE_HINT.to_string();
+    if !glossary.is_empty() {
+        p.push_str(&format!(" Nama & istilah / Names & terms: {}.", glossary.join(", ")));
+    }
+    p
+}
+
+/// Group consecutive utterances of the same language into ~30 s windows.
+pub fn pack_windows(ranges: &[(usize, usize)], langs: &[String]) -> Vec<Vec<(usize, usize)>> {
+    let limit = ((MAX_PIECE_SECONDS - 0.5) * SAMPLE_RATE as f32) as usize;
+    let mut windows: Vec<Vec<(usize, usize)>> = vec![];
+    let mut previous: Option<&String> = None;
+    for (range, lang) in ranges.iter().zip(langs) {
+        let fits = windows.last().map(|w| range.1 - w[0].0 <= limit).unwrap_or(false);
+        if fits && previous == Some(lang) {
+            windows.last_mut().unwrap().push(*range);
+        } else {
+            windows.push(vec![*range]);
+        }
+        previous = Some(lang);
+    }
+    windows
+}
+
+/// Short or unsure bits ("uhh", "oke") take the language around them.
+pub fn smooth_languages(detected: &[(String, f32)], durations: &[f32]) -> Vec<String> {
+    let mut langs: Vec<String> = detected.iter().map(|(l, _)| l.clone()).collect();
+    let sure: Vec<bool> = detected
+        .iter()
+        .zip(durations)
+        .map(|((_, conf), dur)| *conf >= 0.8 && *dur >= 2.5)
+        .collect();
+    for i in 0..langs.len() {
+        if sure[i] {
+            continue;
+        }
+        let before = (0..i).rev().find(|&j| sure[j]).map(|j| detected[j].0.clone());
+        let after = (i + 1..langs.len()).find(|&j| sure[j]).map(|j| detected[j].0.clone());
+        if let Some(l) = before.or(after) {
+            langs[i] = l;
+        }
+    }
+    langs
+}
+
+fn sentence_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"[.!?]+\s+").unwrap())
+}
+
+/// Break a long segment into sentences, spreading its time over them.
+pub fn split_sentences(seg: &Segment) -> Vec<Segment> {
+    let mut parts = vec![];
+    let mut last = 0;
+    for m in sentence_re().find_iter(&seg.text) {
+        let end = m.start() + m.as_str().trim_end().len();
+        parts.push(seg.text[last..end].trim().to_string());
+        last = m.end();
+    }
+    parts.push(seg.text[last..].trim().to_string());
+    parts.retain(|p| !p.is_empty());
+    if parts.len() <= 1 || seg.end <= seg.start {
+        return vec![seg.clone()];
+    }
+    let total: usize = parts.iter().map(|p| p.chars().count()).sum();
+    let mut t = seg.start;
+    parts
+        .into_iter()
+        .map(|p| {
+            let dur = (seg.end - seg.start) * p.chars().count() as f32 / total as f32;
+            let s = Segment {
+                start: round2(t),
+                end: round2(t + dur),
+                text: p,
+                language: seg.language.clone(),
+                source: seg.source.clone(),
+            };
+            t += dur;
+            s
+        })
+        .collect()
+}
+
+fn round2(x: f32) -> f32 {
+    (x * 100.0).round() / 100.0
+}
+
+pub fn words(text: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"\w+").unwrap());
+    re.find_iter(&text.to_lowercase()).map(|m| m.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+pub fn is_hallucination(text: &str) -> bool {
+    let low = words(text);
+    low.is_empty() || HALLUCINATIONS.iter().any(|p| low.contains(p))
+}
+
+/// A line that repeats the same few words over and over (Whisper looping).
+fn is_loop(text: &str) -> bool {
+    let w: Vec<&str> = text.split_whitespace().collect();
+    if w.len() < 12 {
+        return false;
+    }
+    let mut uniq = w.clone();
+    uniq.sort_unstable();
+    uniq.dedup();
+    (uniq.len() as f32) / (w.len() as f32) < 0.25
+}
+
+// ---------------------------------------------------------------------------
+// Whisper
+
+pub fn default_model_path() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("NOTETAKER_MODEL") {
+        return p.into();
+    }
+    crate::store::home().join("models").join("ggml-large-v3-turbo-q8_0.bin")
+}
+
+static CONTEXT: OnceLock<WhisperContext> = OnceLock::new();
+
+fn context() -> Result<&'static WhisperContext> {
+    if let Some(ctx) = CONTEXT.get() {
+        return Ok(ctx);
+    }
+    let path = default_model_path();
+    if !path.exists() {
+        return Err(anyhow!(
+            "The speech model is missing. It should be at {}.",
+            path.display()
+        ));
+    }
+    if std::env::var_os("NOTETAKER_DEBUG").is_none() {
+        whisper_rs::install_logging_hooks();
+    }
+    let mut params = WhisperContextParameters::default();
+    params.flash_attn(true);
+    let ctx = WhisperContext::new_with_params(&path.to_string_lossy(), params)
+        .map_err(|e| anyhow!("The speech model could not be loaded: {e}"))?;
+    Ok(CONTEXT.get_or_init(|| ctx))
+}
+
+fn threads() -> i32 {
+    let cores = std::thread::available_parallelism().map(|n| n.get() as i32).unwrap_or(4);
+    if cfg!(target_os = "macos") {
+        cores.clamp(1, 4) // the GPU does the heavy work; more threads don't help
+    } else {
+        (cores - 1).clamp(1, 16) // CPU only: use most cores, leave one for the app
+    }
+}
+
+/// Languages that sound like Indonesian to Whisper count as Indonesian.
+const INDONESIAN_LIKE: &[&str] = &["id", "ms", "jw", "su"];
+
+struct Detector<'a> {
+    state: WhisperState,
+    current_ctx: i32,
+    _ctx: &'a WhisperContext,
+}
+
+impl<'a> Detector<'a> {
+    fn new(ctx: &'a WhisperContext) -> Result<Self> {
+        Ok(Self { state: ctx.create_state()?, current_ctx: -1, _ctx: ctx })
+    }
+
+    /// Encode only as many seconds as needed (rounded up to 5 s steps).
+    fn set_seconds(&mut self, seconds: f32) -> Result<()> {
+        let secs = ((seconds / 5.0).ceil() * 5.0).clamp(5.0, 30.0);
+        // 50 steps per second (1500 = 30 s); the Mac GPU needs multiples of 64
+        let audio_ctx = if secs >= 30.0 { 0 } else { (((secs * 50.0) as i32 + 63) / 64) * 64 };
+        if audio_ctx == self.current_ctx {
+            return Ok(());
+        }
+        // whisper.cpp keeps the last audio_ctx in the state; a tiny run sets it
+        let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        p.set_audio_ctx(audio_ctx);
+        p.set_language(Some("en"));
+        p.set_max_tokens(1);
+        p.set_single_segment(true);
+        p.set_no_timestamps(true);
+        p.set_print_progress(false);
+        p.set_print_realtime(false);
+        p.set_print_special(false);
+        p.set_print_timestamps(false);
+        p.set_n_threads(threads());
+        self.state.full(p, &vec![0.0f32; SAMPLE_RATE])?;
+        self.current_ctx = audio_ctx;
+        Ok(())
+    }
+
+    /// ("en" or "id", confidence 0..1)
+    fn detect(&mut self, audio: &[f32]) -> Result<(String, f32)> {
+        self.set_seconds(audio.len() as f32 / SAMPLE_RATE as f32 + 0.5)?;
+        self.state.pcm_to_mel(audio, threads() as usize)?;
+        let (_, probs) = self.state.lang_detect(0, threads() as usize)?;
+        let p = |code: &str| {
+            whisper_rs::get_lang_id(code).and_then(|i| probs.get(i as usize).copied()).unwrap_or(0.0)
+        };
+        let en = p("en");
+        let id: f32 = INDONESIAN_LIKE.iter().map(|c| p(c)).sum();
+        let total = (en + id).max(1e-6);
+        Ok(if en >= id { ("en".into(), en / total) } else { ("id".into(), id / total) })
+    }
+}
+
+fn decode(
+    state: &mut WhisperState,
+    audio: &[f32],
+    lang: &str,
+    prompt: &str,
+    offset: f32,
+    timestamps: bool,
+) -> Result<Vec<Segment>> {
+    let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 2 });
+    p.set_language(Some(lang));
+    p.set_initial_prompt(prompt);
+    p.set_no_context(true);
+    p.set_no_timestamps(!timestamps);
+    p.set_single_segment(!timestamps);
+    p.set_temperature(0.0);
+    p.set_temperature_inc(0.4); // retry a little more freely if it loops
+    p.set_entropy_thold(2.4);
+    p.set_logprob_thold(-1.0);
+    p.set_no_speech_thold(0.6);
+    p.set_suppress_blank(true);
+    p.set_print_progress(false);
+    p.set_print_realtime(false);
+    p.set_print_special(false);
+    p.set_print_timestamps(false);
+    p.set_n_threads(threads());
+    state.full(p, audio)?;
+    let duration = audio.len() as f32 / SAMPLE_RATE as f32;
+    let mut out = vec![];
+    for i in 0..state.full_n_segments() {
+        let Some(seg) = state.get_segment(i) else { continue };
+        let text = seg.to_str_lossy().map(|t| t.trim().to_string()).unwrap_or_default();
+        if text.is_empty() || seg.no_speech_probability() > 0.8 {
+            continue;
+        }
+        let start = (seg.start_timestamp() as f32 / 100.0).min(duration);
+        let end = (seg.end_timestamp() as f32 / 100.0).clamp(start, duration);
+        out.push(Segment {
+            start: round2(offset + start),
+            end: round2(offset + end),
+            text,
+            language: lang.to_string(),
+            source: String::new(),
+        });
+    }
+    Ok(out)
+}
+
+pub const MODEL_URL: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin";
+
+/// Download the speech model the first time (about 870 MB), with progress.
+pub fn ensure_model(progress: Progress) -> Result<()> {
+    use std::io::{Read, Write};
+    let path = default_model_path();
+    if path.exists() {
+        return Ok(());
+    }
+    static DOWNLOADING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = DOWNLOADING.lock().unwrap_or_else(|e| e.into_inner());
+    if path.exists() {
+        return Ok(());
+    }
+    let fail = |e: &dyn std::fmt::Display| {
+        anyhow!("The speech model could not be downloaded ({e}). Check the internet connection and try again.")
+    };
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let part = path.with_extension("part");
+    let mut resp = reqwest::blocking::Client::builder()
+        .timeout(None)
+        .build()
+        .map_err(|e| fail(&e))?
+        .get(MODEL_URL)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| fail(&e))?;
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = std::fs::File::create(&part)?;
+    let (mut done, mut buf, mut last) = (0u64, vec![0u8; 1 << 20], 0u64);
+    loop {
+        let n = resp.read(&mut buf).map_err(|e| fail(&e))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])?;
+        done += n as u64;
+        if total > 0 && done - last > 8 << 20 {
+            last = done;
+            let pct = done * 100 / total;
+            progress(0.0, &format!("Downloading the speech model (first time only)… {pct}%"));
+        }
+    }
+    file.flush()?;
+    drop(file);
+    if total > 0 && done != total {
+        let _ = std::fs::remove_file(&part);
+        return Err(fail(&"the download was cut off"));
+    }
+    std::fs::rename(&part, &path)?;
+    Ok(())
+}
+
+/// Transcribe one audio file.
+pub fn transcribe(path: &Path, glossary: &[String], progress: Progress) -> Result<Vec<Segment>> {
+    ensure_model(progress)?;
+    progress(0.0, "Reading the recording…");
+    let audio = crate::audio::load(path)?;
+    transcribe_samples(&audio, glossary, progress)
+}
+
+pub fn transcribe_samples(audio: &[f32], glossary: &[String], progress: Progress) -> Result<Vec<Segment>> {
+    let ranges = split_points(audio);
+    if ranges.is_empty() {
+        return Ok(vec![]);
+    }
+    let ctx = context()?;
+    let prompt = build_prompt(glossary);
+
+    // 1. language of each utterance
+    let mut detector = Detector::new(ctx)?;
+    let mut detected = Vec::with_capacity(ranges.len());
+    for (i, (s, e)) in ranges.iter().enumerate() {
+        if i % 5 == 0 {
+            progress(0.3 * i as f32 / ranges.len() as f32, "Recognising the languages…");
+        }
+        detected.push(detector.detect(&audio[*s..*e])?);
+    }
+    drop(detector);
+    let durations: Vec<f32> = ranges.iter().map(|(s, e)| (e - s) as f32 / SAMPLE_RATE as f32).collect();
+    let langs = smooth_languages(&detected, &durations);
+
+    // 2. write down each same-language window
+    let windows = pack_windows(&ranges, &langs);
+    let mut state = ctx.create_state()?;
+    let mut segments = vec![];
+    let mut k = 0;
+    for (i, window) in windows.iter().enumerate() {
+        progress(
+            0.3 + 0.7 * i as f32 / windows.len() as f32,
+            &format!("Listening… {} of {}", i + 1, windows.len()),
+        );
+        let lang = langs[k].clone();
+        k += window.len();
+        let (ws, we) = (window[0].0, window[window.len() - 1].1);
+        let found = decode(&mut state, &audio[ws..we], &lang, &prompt, ws as f32 / SAMPLE_RATE as f32, true)?;
+        let usable = !found.is_empty() && found.iter().all(|s| !is_loop(&s.text));
+        let found = if usable || window.len() == 1 {
+            found
+        } else {
+            // the whole slice went wrong: try each utterance on its own
+            let mut each = vec![];
+            for (s, e) in window {
+                each.extend(decode(&mut state, &audio[*s..*e], &lang, &prompt, *s as f32 / SAMPLE_RATE as f32, false)?);
+            }
+            each
+        };
+        for seg in found {
+            if is_loop(&seg.text) || is_hallucination(&seg.text) {
+                continue;
+            }
+            segments.extend(split_sentences(&seg));
+        }
+    }
+    progress(1.0, "Transcription finished");
+    Ok(segments)
+}
+
+// ---------------------------------------------------------------------------
+// Output helpers
+
+pub fn format_time(seconds: f32) -> String {
+    let total = seconds.max(0.0) as u64;
+    let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+}
+
+pub fn transcript_text(segments: &[Segment]) -> String {
+    segments
+        .iter()
+        .map(|s| {
+            let src = if s.source.is_empty() { String::new() } else { format!("[{}] ", s.source) };
+            format!("[{}] {}{}", format_time(s.start), src, s.text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Drop microphone lines that are just the laptop speaker heard again.
+pub fn remove_echo(mic: Vec<Segment>, system: &[Segment]) -> Vec<Segment> {
+    mic.into_iter()
+        .filter(|m| {
+            let mw = words(&m.text);
+            !system.iter().any(|s| {
+                if s.end < m.start - 3.0 || s.start > m.end + 3.0 {
+                    return false;
+                }
+                let sw = words(&s.text);
+                !mw.is_empty()
+                    && !sw.is_empty()
+                    && (strsim::normalized_levenshtein(&mw, &sw) > 0.6 || (mw.len() > 12 && sw.contains(&mw)))
+            })
+        })
+        .collect()
+}
+
+pub fn merge_tracks(tracks: Vec<Vec<Segment>>) -> Vec<Segment> {
+    let mut all: Vec<Segment> = tracks.into_iter().flatten().collect();
+    all.sort_by(|a, b| {
+        a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal).then(a.source.cmp(&b.source))
+    });
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seg(start: f32, end: f32, text: &str, source: &str) -> Segment {
+        Segment { start, end, text: text.into(), language: "id".into(), source: source.into() }
+    }
+
+    #[test]
+    fn splits_at_pauses() {
+        let mut audio = vec![];
+        for _ in 0..2 {
+            audio.extend((0..SAMPLE_RATE * 2).map(|i| (i as f32 * 0.05).sin() * 0.3));
+            audio.extend(vec![0.0; SAMPLE_RATE]);
+        }
+        let ranges = split_points(&audio);
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(ranges[0].0, 0);
+        assert_eq!(ranges.last().unwrap().1, audio.len());
+    }
+
+    #[test]
+    fn sentences_and_filters() {
+        let parts = split_sentences(&seg(0.0, 10.0, "Oke, mulai. Morning everyone! Siap?", ""));
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[1].text, "Morning everyone!");
+        assert!(is_hallucination("Terima kasih telah menonton!"));
+        assert!(is_hallucination("!"));
+        assert!(!is_hallucination("Terima kasih semuanya"));
+    }
+
+    #[test]
+    fn languages_and_windows() {
+        let det = vec![("id".to_string(), 0.99), ("en".to_string(), 0.6), ("id".to_string(), 0.95)];
+        assert_eq!(smooth_languages(&det, &[3.0, 1.0, 3.0]), vec!["id", "id", "id"]);
+        let r = vec![(0, 16000), (16000, 32000), (32000, 48000)];
+        let w = pack_windows(&r, &["id".into(), "en".into(), "en".into()]);
+        assert_eq!(w.len(), 2);
+    }
+
+    #[test]
+    fn echo_and_text() {
+        let mic = vec![seg(1.0, 3.0, "we can finish by Friday", "Me"), seg(5.0, 6.0, "oke siap", "Me")];
+        let sys = vec![seg(1.2, 3.1, "We can finish by Friday.", "Online")];
+        let kept = remove_echo(mic, &sys);
+        assert_eq!(kept.len(), 1);
+        let all = merge_tracks(vec![kept, sys]);
+        assert_eq!(transcript_text(&all), "[00:01] [Online] We can finish by Friday.\n[00:05] [Me] oke siap");
+    }
+}

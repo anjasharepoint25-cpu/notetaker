@@ -1,0 +1,848 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Notetaker</title>
+<script>
+  // Inside the app the sidebar sits on the window's own frosted material.
+  (() => {
+    const cl = document.documentElement.classList, tauri = window.__NOTETAKER_APP__;
+    if (tauri) cl.add('app', 'tauri', tauri.platform);
+    else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.copy) cl.add('app', 'mac');
+    else if (/Windows/.test(navigator.userAgent)) cl.add('win');
+  })();
+</script>
+<style>
+  :root {
+    --accent: #007aff; --accent-text: #fff; --red: #ff3b30; --orange: #ff9500; --green: #34c759;
+    --main: #ffffff; --sidebar: #f2f2f5; --group: #f7f7f9; --raised: #ffffff;
+    --text: rgba(0, 0, 0, .86); --secondary: rgba(0, 0, 0, .55); --tertiary: rgba(0, 0, 0, .32);
+    --separator: rgba(0, 0, 0, .09); --fill: rgba(0, 0, 0, .05); --fill-strong: rgba(0, 0, 0, .08);
+    --selected: rgba(0, 0, 0, .08); --accent-tint: rgba(0, 122, 255, .09);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, .06), 0 0 0 .5px rgba(0, 0, 0, .06);
+    --shadow-lg: 0 24px 60px rgba(0, 0, 0, .18), 0 0 0 .5px rgba(0, 0, 0, .12);
+    --top: 16px; --seg-on: #fff;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", sans-serif;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --accent: #0a84ff; --red: #ff453a; --orange: #ff9f0a; --green: #30d158;
+      --main: #1e1e20; --sidebar: #2a2a2d; --group: #262628; --raised: #2c2c2f;
+      --text: rgba(255, 255, 255, .88); --secondary: rgba(255, 255, 255, .55); --tertiary: rgba(255, 255, 255, .3);
+      --separator: rgba(255, 255, 255, .09); --fill: rgba(255, 255, 255, .06); --fill-strong: rgba(255, 255, 255, .1);
+      --selected: rgba(255, 255, 255, .1); --accent-tint: rgba(10, 132, 255, .16); --seg-on: rgba(255, 255, 255, .2);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3), 0 0 0 .5px rgba(255, 255, 255, .08);
+      --shadow-lg: 0 24px 60px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .12);
+    }
+  }
+  html.app { --top: 40px; }                 /* room for the window buttons */
+  html.app.win { --top: 16px; }             /* Windows keeps its own title bar */
+  #dragbar { display: none; }
+  html.tauri.mac #dragbar { display: block; position: fixed; inset: 0 0 auto 0; height: 40px; z-index: 5; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; background: var(--main); overflow: hidden; }
+  html.app body { background: transparent; }
+  html.app.win body { background: var(--main); }
+  h1, h2, h3, .title { text-wrap: balance; }
+  p, li, .hint { text-wrap: pretty; }
+  svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.7;
+    stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---------- Sidebar ---------- */
+  aside { width: 248px; flex: none; display: flex; flex-direction: column; background: var(--sidebar);
+    border-right: 1px solid var(--separator); padding-top: var(--top); }
+  html.app aside { background: transparent; }
+  html.app.win aside { background: var(--sidebar); }
+  .side-top { padding: 4px 12px 10px; }
+  .new-btn { width: 100%; justify-content: center; }
+  #list { flex: 1; overflow-y: auto; padding: 0 10px 10px; }
+  .sec { font-size: 11px; font-weight: 600; color: var(--tertiary); padding: 14px 8px 4px; }
+  .item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: default;
+    transition: background-color .12s ease-out; }
+  .item:hover { background: var(--fill); }
+  .item.active { background: var(--selected); }
+  .item .txt { flex: 1; min-width: 0; }
+  .item .t { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .d { font-size: 11px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+  .empty-side { color: var(--secondary); font-size: 12px; padding: 18px 10px; text-align: center; }
+  .side-foot { padding: 8px 10px 12px; border-top: 1px solid var(--separator); }
+  .side-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 7px;
+    border: 0; background: none; color: var(--text); font: inherit; cursor: default; text-align: left; }
+  .side-row:hover { background: var(--fill); }
+  .side-row svg { color: var(--accent); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; animation: pulse 1.4s ease-in-out infinite; }
+  .warn-ic { color: var(--orange); }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .spin { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--fill-strong);
+    border-top-color: var(--secondary); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- Main ---------- */
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--main); padding-top: var(--top); }
+  #scroll { flex: 1; overflow-y: auto; scrollbar-gutter: stable; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 18px 36px 48px; }
+  .enter { animation: enter .22s ease-out; }
+  @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+  .large-title { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margin: 0; line-height: 1.2; }
+  .subtitle { color: var(--secondary); font-size: 13px; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+  .head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 22px; }
+  .head .grow { flex: 1; min-width: 0; }
+  .section-label { font-size: 13px; font-weight: 600; margin: 26px 0 8px; }
+
+  /* ---------- Controls ---------- */
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 13px; border-radius: 999px;
+    border: 0; background: var(--fill-strong); color: var(--text); font: 500 13px/1 -apple-system, sans-serif;
+    text-decoration: none; cursor: default; white-space: nowrap; user-select: none;
+    transition-property: transform, background-color, opacity, box-shadow; transition-duration: .15s; transition-timing-function: ease-out; }
+  .btn:hover { background: color-mix(in srgb, var(--fill-strong) 100%, var(--text) 6%); }
+  .btn:active { transform: scale(.97); }
+  .btn:disabled { opacity: .45; pointer-events: none; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); }
+  .btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+  .btn.danger { background: var(--red); color: #fff; }
+  .btn.danger:hover { background: color-mix(in srgb, var(--red) 88%, #000); }
+  .btn.large { height: 38px; padding: 0 22px; font-size: 14px; font-weight: 600; gap: 8px; }
+  .btn.icon { width: 28px; padding: 0; justify-content: center; }
+  .btn.plain { background: none; color: var(--accent); padding: 0 6px; }
+  .btn.plain:hover { background: var(--accent-tint); }
+  :is(.btn, .side-row, .seg button, .mode, input, select, textarea, .ts):focus-visible {
+    outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
+  .seg { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--fill); gap: 2px; }
+  .seg button { height: 26px; padding: 0 14px; border: 0; border-radius: 999px; background: none; color: var(--text);
+    font: 500 13px -apple-system, sans-serif; cursor: default;
+    transition-property: background-color, box-shadow; transition-duration: .15s; }
+  .seg button.on { background: var(--seg-on); box-shadow: var(--shadow-sm); }
+  input[type=text], input[type=password], select, textarea { font: 13px -apple-system, sans-serif; color: var(--text);
+    background: var(--raised); border: 1px solid var(--separator); border-radius: 7px; padding: 6px 9px; width: 100%;
+    transition: box-shadow .15s ease-out; }
+  input::placeholder, textarea::placeholder { color: var(--tertiary); }
+  select { appearance: none; padding-right: 26px; background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23888' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 10px center; }
+
+  /* grouped form, like System Settings */
+  .group { background: var(--group); border: 1px solid var(--separator); border-radius: 10px; }
+  .group .row { display: flex; align-items: center; gap: 16px; padding: 10px 14px; min-height: 44px; }
+  .group .row + .row { border-top: 1px solid var(--separator); }
+  .group .row > label { flex: none; width: 150px; font-weight: 500; }
+  .group .row > .ctl { flex: 1; min-width: 0; }
+  .hint { color: var(--secondary); font-size: 12px; margin: 6px 0 0; }
+
+  /* meeting type cards */
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .mode { position: relative; text-align: left; padding: 14px; border-radius: 12px; background: var(--group);
+    border: 1px solid var(--separator); color: var(--text); font: inherit; cursor: default;
+    transition-property: border-color, background-color, box-shadow, transform; transition-duration: .15s; transition-timing-function: ease-out; }
+  .mode:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--separator)); }
+  .mode:active { transform: scale(.985); }
+  .mode.on { background: var(--accent-tint); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .mode .ic { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; margin-bottom: 10px;
+    background: var(--fill-strong); color: var(--secondary); transition: background-color .15s, color .15s; }
+  .mode.on .ic { background: var(--accent); color: #fff; }
+  .mode .ic svg { width: 18px; height: 18px; }
+  .mode strong { display: block; font-size: 13px; font-weight: 600; }
+  .mode span { display: block; color: var(--secondary); font-size: 12px; line-height: 1.4; margin-top: 2px; }
+  .mode .check { position: absolute; top: 12px; right: 12px; color: var(--accent); opacity: 0; transition: opacity .15s; }
+  .mode.on .check { opacity: 1; }
+  .tip { display: flex; gap: 8px; align-items: flex-start; color: var(--secondary); font-size: 12px; margin-top: 10px; }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 26px; }
+  .actions .hint { margin: 0; }
+
+  /* upload */
+  #drop { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 20px; border-radius: 12px;
+    border: 1.5px dashed var(--tertiary); background: var(--group); text-align: center; color: var(--secondary);
+    transition-property: border-color, background-color; transition-duration: .15s; }
+  #drop .big-ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+    background: var(--accent-tint); color: var(--accent); }
+  #drop .big-ic svg { width: 22px; height: 22px; }
+  #drop strong { color: var(--text); font-size: 14px; }
+  #drop.hover { border-color: var(--accent); background: var(--accent-tint); }
+  .file-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+  .file-row .grow { flex: 1; min-width: 0; }
+  .file-row .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* callouts */
+  .callout { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 10px; margin-bottom: 18px;
+    background: color-mix(in srgb, var(--orange) 12%, transparent); border: 1px solid color-mix(in srgb, var(--orange) 30%, transparent); }
+  .callout.err { background: color-mix(in srgb, var(--red) 10%, transparent); border-color: color-mix(in srgb, var(--red) 28%, transparent); }
+  .callout svg { margin-top: 1px; color: var(--orange); }
+  .callout.err svg { color: var(--red); }
+  .callout .grow { flex: 1; }
+  .callout .btn { margin-top: 8px; }
+
+  /* recording */
+  .rec { text-align: center; padding: 34px 24px 28px; border-radius: 16px; background: var(--group); border: 1px solid var(--separator); }
+  .rec-label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--red); font-size: 13px; }
+  .clock { font-size: 64px; font-weight: 300; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin: 6px 0 22px; line-height: 1.1; }
+  .meters { max-width: 380px; margin: 0 auto; text-align: left; display: grid; gap: 12px; }
+  .meter .name { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary); margin-bottom: 5px; }
+  .meter .segs { display: grid; grid-template-columns: repeat(28, 1fr); gap: 3px; }
+  .meter .segs i { height: 8px; border-radius: 2px; background: var(--fill-strong); transition: background-color .08s; }
+  .meter .segs i.on { background: var(--green); }
+  .meter .segs i.on.hot { background: var(--orange); }
+  .rec .btn.danger { margin-top: 28px; }
+  .stop-sq { width: 10px; height: 10px; border-radius: 2px; background: #fff; }
+
+  /* processing */
+  .steps { padding: 6px 0; }
+  .step { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+  .step + .step { border-top: 1px solid var(--separator); }
+  .step .mark { width: 20px; height: 20px; display: grid; place-items: center; flex: none; }
+  .step .circle { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--tertiary); }
+  .step.done .mark { color: var(--green); }
+  .step.todo { color: var(--secondary); }
+  .step .grow { flex: 1; }
+  .step .detail { font-size: 12px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+  .bar { height: 4px; border-radius: 99px; background: var(--fill-strong); overflow: hidden; margin-top: 6px; }
+  .bar > div { height: 100%; background: var(--accent); border-radius: 99px; transition: width .5s ease-out; }
+
+  /* meeting page */
+  .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .toolbar .grow { flex: 1; }
+  .doc { background: var(--raised); border: 1px solid var(--separator); border-radius: 12px; padding: 28px 34px;
+    font-size: 14px; line-height: 1.6; box-shadow: var(--shadow-sm); }
+  .doc > h1:first-child, .doc > h1:first-child + p { display: none; }   /* title + date are already in the header */
+  .doc h1 { font-size: 20px; margin: 0 0 8px; }
+  .doc h2 { font-size: 15px; font-weight: 650; color: var(--text); margin: 26px 0 6px; text-wrap: balance; }
+  .doc h2:first-of-type { margin-top: 0; }
+  .doc ul { margin: 0; padding-left: 18px; }
+  .doc li { margin: 3px 0; }
+  .doc li::marker { color: var(--tertiary); }
+  .doc p { margin: 4px 0; text-wrap: pretty; }
+  .doc table { width: 100%; border-collapse: collapse; margin: 6px 0 2px; font-size: 13px; }
+  .doc th, .doc td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--separator); }
+  .doc th { font-weight: 600; color: var(--secondary); font-size: 12px; background: var(--fill); }
+  .doc th:first-child { border-radius: 6px 0 0 6px; } .doc th:last-child { border-radius: 0 6px 6px 0; }
+  .doc tr:last-child td { border-bottom: 0; }
+  .doc em { font-style: normal; color: var(--secondary); font-size: 12px; }
+  .ts { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; margin: 0 1px; border-radius: 5px; border: 0;
+    background: var(--accent-tint); color: var(--accent); font: 500 11px -apple-system, sans-serif;
+    font-variant-numeric: tabular-nums; cursor: pointer; vertical-align: 1px; transition: background-color .12s; }
+  .ts:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .foot-hint { color: var(--secondary); font-size: 12px; margin-top: 10px; display: flex; gap: 6px; align-items: center; }
+  .search { position: relative; width: 220px; }
+  .search svg { position: absolute; left: 9px; top: 7px; width: 14px; height: 14px; color: var(--tertiary); }
+  .search input { padding-left: 28px; border-radius: 999px; height: 28px; }
+  .tr { background: var(--raised); border: 1px solid var(--separator); border-radius: 12px; box-shadow: var(--shadow-sm); padding: 8px 0; }
+  .line { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 5px 20px; font-size: 14px; line-height: 1.55;
+    transition: background-color .4s ease-out; }
+  .line .tm { color: var(--tertiary); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+  .line.hl { background: var(--accent-tint); }
+  .line.hidden { display: none; }
+  .src { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 5px; margin-right: 6px;
+    background: var(--fill-strong); color: var(--secondary); vertical-align: 1px; }
+  .src.Online { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+  mark { background: color-mix(in srgb, #ffd60a 45%, transparent); color: inherit; border-radius: 2px; }
+  textarea.editor { min-height: 460px; font: 13px/1.6 ui-monospace, "SF Mono", Menlo, monospace; padding: 16px; border-radius: 12px; }
+  .no-match { color: var(--secondary); padding: 20px; text-align: center; }
+
+  /* menus, sheets, toast */
+  .menu { position: fixed; z-index: 20; min-width: 200px; padding: 5px; border-radius: 10px; background: var(--raised);
+    box-shadow: var(--shadow-lg); animation: pop .12s ease-out; }
+  .menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 9px; border: 0; border-radius: 6px;
+    background: none; color: var(--text); font: 13px -apple-system, sans-serif; text-align: left; cursor: default; }
+  .menu button:hover { background: var(--accent); color: #fff; }
+  .menu button.destructive { color: var(--red); }
+  .menu button.destructive:hover { background: var(--red); color: #fff; }
+  .menu hr { border: 0; border-top: 1px solid var(--separator); margin: 4px 6px; }
+  @keyframes pop { from { opacity: 0; transform: scale(.97) translateY(-2px); } }
+  dialog { border: 0; padding: 0; border-radius: 14px; background: var(--raised); color: var(--text); width: 480px;
+    max-width: calc(100vw - 40px); box-shadow: var(--shadow-lg); }
+  dialog[open] { animation: sheet .2s ease-out; }
+  dialog::backdrop { background: rgba(0, 0, 0, .22); }
+  @keyframes sheet { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+  .sheet { padding: 22px 24px 18px; }
+  .sheet h3 { margin: 0; font-size: 15px; font-weight: 700; }
+  .sheet .hint { margin-bottom: 14px; }
+  .sheet textarea { min-height: 220px; line-height: 1.6; }
+  .sheet .foot { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+  .sheet .foot .grow { flex: 1; color: var(--secondary); font-size: 12px; }
+  .choice { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 10px; margin-top: 8px;
+    border: 1px solid var(--separator); background: var(--group); cursor: default; transition: border-color .15s, background-color .15s; }
+  .choice:has(input:checked) { border-color: var(--accent); background: var(--accent-tint); }
+  .choice input { margin: 2px 0 0; accent-color: var(--accent); }
+  .choice strong { display: block; font-weight: 600; }
+  .choice .hint { margin: 2px 0 0; }
+  .key-box { margin: 10px 0 0 30px; display: flex; gap: 8px; }
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 10px); opacity: 0; pointer-events: none;
+    display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; background: rgba(30, 30, 32, .92);
+    color: #fff; font-weight: 500; box-shadow: var(--shadow-lg); z-index: 30;
+    transition-property: opacity, transform; transition-duration: .2s; transition-timing-function: ease-out; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast svg { color: var(--green); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div id="dragbar" data-tauri-drag-region></div>
+<aside>
+  <div class="side-top">
+    <button class="btn primary new-btn" onclick="showNew()" title="New meeting (⌘N)">
+      <svg class="i"><use href="#i-plus"/></svg>New Meeting</button>
+  </div>
+  <div id="list"></div>
+  <div class="side-foot">
+    <button class="side-row" onclick="openGlossary()"><svg class="i"><use href="#i-book"/></svg>Names &amp; Terms</button>
+    <button class="side-row" onclick="openSettings()"><svg class="i"><use href="#i-gear"/></svg>Settings</button>
+  </div>
+</aside>
+<main><div id="scroll"><div class="wrap" id="view"></div></div></main>
+
+<dialog id="ask"><div class="sheet">
+  <h3 id="askTitle"></h3><div class="hint" id="askText"></div>
+  <div class="foot"><span class="grow"></span>
+    <button class="btn" id="askCancel">Cancel</button><button class="btn primary" id="askOk">OK</button></div>
+</div></dialog>
+<dialog id="glossary"><div class="sheet">
+  <h3>Names &amp; Terms</h3>
+  <p class="hint">One per line: people's names, company or product names, abbreviations.
+    Notetaker uses this list to spell them correctly in the transcript and the minutes.</p>
+  <textarea id="glossaryText" placeholder="Budi Santoso&#10;PT Maju Jaya&#10;WB Data Center" oninput="countGlossary()"></textarea>
+  <div class="foot"><span class="grow" id="glossaryCount"></span>
+    <button class="btn" onclick="glossary.close()">Cancel</button>
+    <button class="btn primary" onclick="saveGlossary()">Save</button></div>
+</div></dialog>
+
+<dialog id="settings"><div class="sheet">
+  <h3>Settings</h3>
+  <p class="hint">How should Notetaker connect to Claude to write the minutes?</p>
+  <label class="choice"><input type="radio" name="engine" value="claude_code" onchange="setEngine(this.value)">
+    <span><strong>Use my Claude Code login</strong><span class="hint" id="ccState"></span></span></label>
+  <label class="choice"><input type="radio" name="engine" value="api_key" onchange="setEngine(this.value)">
+    <span><strong>Use a Claude key</strong><span class="hint" id="keyState"></span></span></label>
+  <div id="keyBox">
+    <div class="key-box"><input type="password" id="keyText" placeholder="Paste your key (sk-ant-…)" autocomplete="off">
+      <button class="btn primary" onclick="saveKey()">Save</button></div>
+    <p class="hint" style="margin-left:30px">Get one at console.anthropic.com → API Keys. It's saved only on this computer.</p>
+  </div>
+  <div class="foot"><span class="grow"></span><button class="btn primary" onclick="settings.close()">Done</button></div>
+</div></dialog>
+
+<div id="toast"><svg class="i"><use href="#i-check"/></svg><span></span></div>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-book" viewBox="0 0 16 16"><path d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v1.8M8 12.7v1.8M14.5 8h-1.8M3.3 8H1.5M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3M12.6 12.6l-1.3-1.3M4.7 4.7 3.4 3.4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-check-c" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5" fill="currentColor" stroke="none"/><path d="M6.2 10.3l2.6 2.6 5-5.6" stroke="#fff" stroke-width="1.8"/></symbol>
+  <symbol id="i-room" viewBox="0 0 20 20"><circle cx="10" cy="6.5" r="2.5"/><circle cx="4.5" cy="8" r="1.8"/><circle cx="15.5" cy="8" r="1.8"/><path d="M5.5 16a4.5 4.5 0 0 1 9 0M1.5 15a3 3 0 0 1 4-2.8M18.5 15a3 3 0 0 0-4-2.8"/></symbol>
+  <symbol id="i-video" viewBox="0 0 20 20"><rect x="2" y="5" width="11" height="10" rx="2.5"/><path d="M13 9l5-3v8l-5-3"/></symbol>
+  <symbol id="i-hybrid" viewBox="0 0 20 20"><circle cx="6" cy="6.5" r="2.3"/><path d="M2 15.5a4 4 0 0 1 8 0"/><rect x="11" y="8" width="7" height="6" rx="1.6"/><path d="M13 16.5h3"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5zM11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9"/></symbol>
+  <symbol id="i-headph" viewBox="0 0 16 16"><path d="M2.5 11V8a5.5 5.5 0 0 1 11 0v3"/><rect x="2" y="9.5" width="3" height="4.5" rx="1.2"/><rect x="11" y="9.5" width="3" height="4.5" rx="1.2"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 20 20"><path d="M10 13V3M6 7l4-4 4 4M3.5 12v3a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="i-wave" viewBox="0 0 20 20"><path d="M3 10h1M6 7v6M9 4v12M12 6.5v7M15 8.5v3M17.5 10h-.5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2l6.5 11.5h-13z"/><path d="M8 6.5v3M8 11.6v.1"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c2 2 2 10.4 0 12.4M8 1.8c-2 2-2 10.4 0 12.4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v3h3"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.8v.1"/></symbol>
+</svg>
+
+<script>
+const view = document.getElementById('view'), scroller = document.getElementById('scroll');
+let current = null, timer = null, tab = 'minutes', editing = false, chosenFile = null, jumpTo = null, query = '';
+const BUSY = ['queued', 'waiting', 'transcribing', 'minutes'];
+let newTab = 'record', mode = 'offline', recTimer = null, lastPage = '';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const icon = (name, cls = 'i') => `<svg class="${cls}"><use href="#i-${name}"/></svg>`;
+const TIME = /^\d{1,2}:\d{2}(:\d{2})?$/;
+
+/** Put new HTML on screen; gently animate only when the page itself changes. */
+function render(page, html) {
+  view.innerHTML = html;
+  if (page !== lastPage) {
+    view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
+    scroller.scrollTop = 0; lastPage = page;
+  }
+}
+
+/* In-page replacements for alert() and confirm(), which app windows may not show. */
+function ask(title, text, { ok = 'OK', cancel = 'Cancel', danger = false } = {}) {
+  const d = document.getElementById('ask');
+  document.getElementById('askTitle').textContent = title;
+  document.getElementById('askText').textContent = text;
+  const okBtn = document.getElementById('askOk'), cancelBtn = document.getElementById('askCancel');
+  okBtn.textContent = ok; okBtn.classList.toggle('danger', danger);
+  cancelBtn.textContent = cancel; cancelBtn.style.display = cancel ? '' : 'none';
+  return new Promise(resolve => {
+    const done = v => { d.close(); okBtn.onclick = cancelBtn.onclick = d.oncancel = null; resolve(v); };
+    okBtn.onclick = () => done(true); cancelBtn.onclick = () => done(false);
+    d.oncancel = e => { e.preventDefault(); done(false); };
+    d.showModal(); (cancel ? cancelBtn : okBtn).focus();
+  });
+}
+function say(text, title = 'Something went wrong') { return ask(title, text, { cancel: '' }); }
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { await api('/api/clipboard', json('POST', { text })); }
+}
+function toast(text) {
+  const t = document.getElementById('toast');
+  t.querySelector('span').textContent = text;
+  t.classList.add('show'); clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+function inline(s) {
+  return esc(s)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/_\(([^)]*)\)_/g, (_, inner) => inner.split(/,\s*/).map(x =>
+      TIME.test(x.trim()) ? `<button class="ts" onclick="jump('${x.trim()}')" title="Show in transcript">${x.trim()}</button>` : `<em>${x}</em>`).join(''))
+    .replace(/_([^_]+)_/g, '<em>$1</em>');
+}
+function renderMd(md) {
+  let html = '', inList = false, inTable = false;
+  for (const line of md.split('\n')) {
+    const li = /^[-*] /.test(line), row = /^\|.*\|\s*$/.test(line);
+    if (inList && !li) { html += '</ul>'; inList = false; }
+    if (inTable && !row) { html += '</tbody></table>'; inTable = false; }
+    if (row) {
+      const cells = line.trim().slice(1, -1).split('|').map(c => c.trim());
+      if (cells.every(c => /^:?-{3,}:?$/.test(c))) continue;          // the |---| line
+      if (!inTable) { html += '<table><thead><tr>' + cells.map(c => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>'; inTable = true; }
+      else html += '<tr>' + cells.map(c => `<td>${inline(c)}</td>`).join('') + '</tr>';
+      continue;
+    }
+    if (line.startsWith('# ')) html += `<h1>${inline(line.slice(2))}</h1>`;
+    else if (line.startsWith('## ')) html += `<h2>${inline(line.slice(3))}</h2>`;
+    else if (li) { if (!inList) { html += '<ul>'; inList = true; } html += `<li>${inline(line.slice(2))}</li>`; }
+    else if (line.trim()) html += `<p>${inline(line)}</p>`;
+  }
+  return html + (inList ? '</ul>' : '') + (inTable ? '</tbody></table>' : '');
+}
+function fmtDur(s) { if (!s) return ''; const m = Math.round(s / 60); return m < 1 ? 'under 1 min' : m + ' min'; }
+function parseDate(s) { const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : null; }
+function niceDate(s, withYear = false) {
+  const d = parseDate(s); if (!d) return s || '';
+  const day = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric', weekday: 'long' } : {}) });
+  return day + ' · ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+function dayGroup(s) {
+  const d = parseDate(s); if (!d) return 'Earlier';
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+  return diff <= 0 ? 'Today' : diff === 1 ? 'Yesterday' : diff < 7 ? 'Previous 7 Days' : 'Earlier';
+}
+function secs(t) { return t.split(':').map(Number).reduce((a, b) => a * 60 + b, 0); }
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  if (!r.ok) { let d = ''; try { d = (await r.json()).detail } catch {} throw new Error(d || r.statusText); }
+  return r.json();
+}
+const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+/* ---------------- Sidebar ---------------- */
+async function loadList() {
+  const items = await api('/api/meetings');
+  const list = document.getElementById('list');
+  if (!items.length) { list.innerHTML = `<div class="empty-side">No meetings yet.<br>Record or upload one to begin.</div>`; return; }
+  let html = '', group = '';
+  for (const m of items) {
+    const g = dayGroup(m.date);
+    if (g !== group) { html += `<div class="sec">${g}</div>`; group = g; }
+    const status = m.status === 'recording' ? '<span class="dot" title="Recording"></span>'
+      : BUSY.includes(m.status) ? '<span class="spin" title="Working…"></span>'
+      : m.status === 'error' ? `<span class="warn-ic" title="There was a problem">${icon('warn')}</span>` : '';
+    const d = parseDate(m.date);
+    const when = d ? (g === 'Today' || g === 'Yesterday' ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })) : '';
+    html += `<div class="item ${current === m.id ? 'active' : ''}" onclick="openMeeting('${m.id}')">
+      <div class="txt"><div class="t">${esc(m.title)}</div>
+      <div class="d">${esc(when)}${m.duration ? ' · ' + fmtDur(m.duration) : ''}</div></div>${status}</div>`;
+  }
+  list.innerHTML = html;
+}
+
+/* ---------------- New meeting ---------------- */
+const MODES = {
+  offline: ['Offline', 'room', 'Everyone is in the same room. Records the microphone.'],
+  online: ['Online', 'video', 'Zoom, Meet or Teams on this computer. Records your mic and the call.'],
+  hybrid: ['Hybrid', 'hybrid', 'Some in the room, some on a call. Records the room and the call.'],
+};
+
+function showNew() {
+  current = null; clearTimeout(timer); clearTimeout(recTimer); chosenFile = null; editing = false; loadList();
+  const rec = newTab === 'record';
+  const keep = { title: document.getElementById('title')?.value || '', lang: document.getElementById('lang')?.value || 'id' };
+  render('new', `
+    <div class="head"><div class="grow"><h1 class="large-title">New Meeting</h1>
+      <p class="subtitle">Record a meeting or upload a recording. You'll get a transcript and the minutes.</p></div></div>
+    <div id="keyWarn"></div>
+    <div class="seg" role="tablist">
+      <button class="${rec ? 'on' : ''}" onclick="newTab='record';showNew()">Record</button>
+      <button class="${!rec ? 'on' : ''}" onclick="newTab='upload';showNew()">Upload File</button></div>
+    ${rec ? `
+      <div class="section-label">Type of meeting</div>
+      <div class="modes">${Object.entries(MODES).map(([k, [name, ic, desc]]) =>
+        `<button class="mode ${mode === k ? 'on' : ''}" onclick="mode='${k}';showNew()">
+          <span class="check">${icon('check-c')}</span>
+          <div class="ic">${icon(ic)}</div><strong>${name}</strong><span>${desc}</span></button>`).join('')}</div>
+      ${mode !== 'offline' ? `<div class="tip">${icon('headph')}<span>Wear headphones during the call, so the other side isn't recorded twice.</span></div>` : ''}
+    ` : `
+      <div class="section-label">Recording</div>
+      <div id="drop"></div>
+      <input type="file" id="file" accept="audio/*,video/*,.caf,.m4a,.mp3,.wav,.mp4,.mov" hidden>`}
+    <div class="section-label">Details</div>
+    <div class="group">
+      <div class="row"><label for="title">Title</label><div class="ctl">
+        <input type="text" id="title" placeholder="e.g. Weekly sales meeting" value="${esc(keep.title)}"></div></div>
+      <div class="row"><label for="lang">Write minutes in</label><div class="ctl">
+        <select id="lang"><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></div></div>
+    </div>
+    <p class="hint">People can speak English, Indonesian, or a mix of both.</p>
+    <div class="actions">${rec
+      ? `<button class="btn primary large" id="go" onclick="startRecording()"><span class="dot" style="background:#fff;animation:none"></span>Start Recording</button>
+         <p class="hint">Let everyone know the meeting is being recorded.</p>`
+      : `<button class="btn primary large" id="go" disabled onclick="upload()">Create Minutes</button>`}</div>
+    <div id="msg" style="margin-top:16px"></div>`);
+  document.getElementById('lang').value = keep.lang;
+  checkReady();
+  if (!rec) setupDrop();
+}
+
+function setupDrop() {
+  const drop = document.getElementById('drop'), input = document.getElementById('file');
+  const paint = () => {
+    drop.innerHTML = chosenFile
+      ? `<div class="file-row" style="width:100%;text-align:left"><div class="big-ic">${icon('wave')}</div>
+          <div class="grow"><div class="name">${esc(chosenFile.name)}</div>
+          <div class="hint" style="margin:0">${(chosenFile.size / 1e6).toFixed(1)} MB</div></div>
+          <button class="btn" onclick="document.getElementById('file').click()">Change…</button></div>`
+      : `<div class="big-ic">${icon('upload')}</div><strong>Drop a recording here</strong>
+         <span>Audio or video: m4a, mp3, wav, caf, mp4, mov…</span>
+         <button class="btn" style="margin-top:6px" onclick="document.getElementById('file').click()">Choose File…</button>`;
+    drop.style.padding = chosenFile ? '6px' : ''; drop.style.borderStyle = chosenFile ? 'solid' : '';
+  };
+  const pick = f => {
+    chosenFile = f; paint();
+    const t = document.getElementById('title'); if (!t.value) t.value = f.name.replace(/\.[^.]+$/, '');
+    document.getElementById('go').disabled = false;
+  };
+  paint();
+  input.onchange = () => input.files[0] && pick(input.files[0]);
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('hover'); };
+  drop.ondragleave = () => drop.classList.remove('hover');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hover'); e.dataTransfer.files[0] && pick(e.dataTransfer.files[0]); };
+}
+
+function showMsg(text) {
+  document.getElementById('msg').innerHTML = `<div class="callout err">${icon('warn')}<div class="grow">${esc(text)}</div></div>`;
+}
+
+async function startRecording() {
+  const go = document.getElementById('go'); go.disabled = true; go.innerHTML = '<span class="spin" style="border-top-color:#fff"></span>Starting…';
+  document.getElementById('msg').innerHTML = `<p class="hint">If your computer asks for permission, click Allow.</p>`;
+  try {
+    const r = await api('/api/recording', json('POST', { title: document.getElementById('title').value || 'Meeting', mode,
+      language: document.getElementById('lang').value }));
+    current = r.id; showRecording();
+  } catch (e) {
+    showMsg(e.message);
+    go.disabled = false; go.innerHTML = '<span class="dot" style="background:#fff;animation:none"></span>Start Recording';
+  }
+}
+
+async function upload() {
+  const go = document.getElementById('go'); go.disabled = true; go.innerHTML = '<span class="spin" style="border-top-color:#fff"></span>Uploading…';
+  const fd = new FormData();
+  fd.append('file', chosenFile);
+  fd.append('title', document.getElementById('title').value);
+  fd.append('language', document.getElementById('lang').value);
+  try { const r = await api('/api/meetings', { method: 'POST', body: fd }); openMeeting(r.id); }
+  catch (e) { showMsg(e.message); go.disabled = false; go.textContent = 'Create Minutes'; }
+}
+
+/* ---------------- Recording ---------------- */
+const SEGS = 28;
+function fmtClock(s) { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
+  return (h ? h + ':' : '') + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0'); }
+
+async function showRecording() {
+  clearTimeout(recTimer); clearTimeout(timer);
+  const st = await api('/api/recording');
+  if (!st.active) { if (current) openMeeting(current); else showNew(); return; }
+  current = st.id;
+  const sources = st.mode === 'online' ? { mic: ['Your microphone', 'mic'], system: ['Call sound', 'speaker'] }
+    : st.mode === 'hybrid' ? { mic: ['Room microphone', 'mic'], system: ['Call sound', 'speaker'] } : { mic: ['Microphone', 'mic'] };
+  if (!document.getElementById('clock')) {
+    loadList();
+    render('rec:' + st.id, `
+      <div class="head"><div class="grow"><h1 class="large-title">${esc(st.title)}</h1>
+        <p class="subtitle">${MODES[st.mode][0]} meeting</p></div></div>
+      <div class="rec">
+        <div class="rec-label"><span class="dot"></span>Recording</div>
+        <div class="clock" id="clock">00:00</div>
+        <div class="meters">${Object.entries(sources).map(([k, [n, ic]]) => `<div class="meter">
+          <div class="name">${icon(ic)}${n}</div>
+          <div class="segs" id="lvl-${k}">${'<i></i>'.repeat(SEGS)}</div></div>`).join('')}</div>
+        <div id="recWarn" style="text-align:left;max-width:460px;margin:16px auto 0"></div>
+        <button class="btn danger large" onclick="stopRecording()"><span class="stop-sq"></span>Stop &amp; Create Minutes</button>
+        <p class="hint" style="margin-top:14px">You can switch to Zoom or any other app. Recording continues in the background.</p>
+      </div>`);
+  }
+  document.getElementById('clock').textContent = fmtClock(st.seconds || 0);
+  for (const k of Object.keys(sources)) {
+    const v = (st.levels || {})[k] || 0, row = document.getElementById('lvl-' + k);
+    if (!row) continue;
+    const lit = Math.round(Math.min(1, Math.sqrt(v) * 1.6) * SEGS);
+    [...row.children].forEach((el, i) => { el.className = i < lit ? (i >= SEGS * .8 ? 'on hot' : 'on') : ''; });
+  }
+  document.getElementById('recWarn').innerHTML = (st.warnings || [])
+    .map(x => `<div class="callout err">${icon('warn')}<div class="grow">${esc(x)}</div></div>`).join('');
+  recTimer = setTimeout(showRecording, 300);
+}
+
+async function stopRecording() {
+  clearTimeout(recTimer);
+  const b = view.querySelector('.rec .btn.danger'); b.disabled = true;
+  b.innerHTML = '<span class="spin" style="border-top-color:#fff"></span>Saving…';
+  try { const r = await api('/api/recording/stop', { method: 'POST' }); openMeeting(r.id); }
+  catch (e) { say(e.message); showRecording(); }
+}
+
+/* ---------------- Meeting ---------------- */
+async function openMeeting(id) {
+  if (current !== id) { tab = 'minutes'; editing = false; query = ''; }
+  current = id; clearTimeout(timer); clearTimeout(recTimer);
+  await refresh();
+}
+
+function stepsCard(m) {
+  const order = ['waiting', 'transcribing', 'minutes'];
+  const at = Math.max(0, order.indexOf(m.status === 'queued' ? 'waiting' : m.status));
+  const pct = Math.round((m.progress || 0) * 100);
+  const steps = [
+    ['Getting the recording ready', m.status === 'waiting' ? 'Waiting for another meeting to finish…' : ''],
+    ['Turning speech into text', at === 1 ? `${esc(m.message || '')} · ${pct}%` : ''],
+    ['Writing the minutes', at === 2 ? 'Claude is reading the transcript…' : ''],
+  ];
+  return `<div class="group steps">${steps.map(([label, detail], i) => {
+      const state = i < at ? 'done' : i === at ? 'now' : 'todo';
+      const mark = state === 'done' ? icon('check-c') : state === 'now' ? '<span class="spin"></span>' : '<span class="circle"></span>';
+      return `<div class="step ${state}"><div class="mark">${mark}</div><div class="grow"><div>${label}</div>
+        ${detail ? `<div class="detail">${detail}</div>` : ''}
+        ${state === 'now' && i === 1 ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}</div></div>`;
+    }).join('')}</div>
+    <p class="hint">You can leave this open or do something else. An hour-long meeting usually takes a few minutes.</p>`;
+}
+
+function transcriptHtml(text) {
+  const rows = text.split('\n').filter(l => l.trim()).map(l => {
+    const m = /^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$/.exec(l);
+    return m ? { t: m[1], src: m[2] || '', text: m[3] } : { t: '', src: '', text: l };
+  });
+  if (!rows.length) return `<div class="no-match">The transcript is empty.</div>`;
+  return rows.map(r => `<div class="line" data-t="${r.t ? secs(r.t) : ''}" data-text="${esc(r.text.toLowerCase())}">
+      <span class="tm">${r.t}</span><span>${r.src ? `<span class="src ${esc(r.src)}">${esc(r.src)}</span>` : ''}<span class="tx">${esc(r.text)}</span></span></div>`).join('')
+    + `<div class="no-match" id="noMatch" hidden>No lines match your search.</div>`;
+}
+
+function applySearch() {
+  const q = query.trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll('.line').forEach(el => {
+    const tx = el.querySelector('.tx'), raw = tx.textContent;
+    const hit = !q || el.dataset.text.includes(q);
+    el.classList.toggle('hidden', !hit); if (hit) shown++;
+    tx.innerHTML = q && hit ? esc(raw).replace(new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), s => `<mark>${s}</mark>`) : esc(raw);
+  });
+  const nm = document.getElementById('noMatch'); if (nm) nm.hidden = shown > 0;
+}
+
+function jump(t) { tab = 'transcript'; query = ''; jumpTo = secs(t); refresh(); }
+
+async function refresh() {
+  const id = current; if (!id) return;
+  let m; try { m = await api('/api/meetings/' + id); } catch (e) { showNew(); return; }
+  if (id !== current || editing) return;
+  if (m.status === 'recording') { showRecording(); return; }
+  loadList();
+  const busy = BUSY.includes(m.status);
+  const langs = (m.languages || []).map(l => ({ en: 'English', id: 'Indonesian' }[l] || l)).join(' & ');
+  let body = '';
+  if (busy) body = stepsCard(m);
+  else if (m.status === 'error') {
+    body = `<div class="callout err">${icon('warn')}<div class="grow"><strong>Something went wrong</strong>
+      <div>${esc(m.error || 'The minutes could not be created.')}</div>
+      ${m.transcript ? `<button class="btn primary" onclick="regen('${m.language || 'id'}')">${icon('retry')}Try Again</button>` : ''}</div></div>`;
+  }
+  let tools = '';
+  if (!busy && (m.minutes || m.transcript)) {
+    if (!m.minutes && tab === 'minutes') tab = 'transcript';
+    tools = `<div class="toolbar">
+      <div class="seg">${m.minutes ? `<button class="${tab === 'minutes' ? 'on' : ''}" onclick="tab='minutes';refresh()">Minutes</button>` : ''}
+        <button class="${tab === 'transcript' ? 'on' : ''}" onclick="tab='transcript';refresh()">Transcript</button></div>
+      <span class="grow"></span>
+      ${tab === 'minutes' && m.minutes
+        ? `<button class="btn" onclick="copyMinutes()">${icon('copy')}Copy</button>
+           <button class="btn" onclick="startEdit()">${icon('pencil')}Edit</button>
+           <button class="btn primary" onclick="exportMenu(this)">${icon('down')}Export</button>`
+        : `<div class="search">${icon('search')}<input type="text" id="q" placeholder="Search transcript" value="${esc(query)}"
+             oninput="query=this.value;applySearch()"></div>
+           <a class="btn" href="/api/meetings/${id}/download/transcript">${icon('down')}Download</a>`}
+</div>`;
+    if (tab === 'minutes' && m.minutes) {
+      body += `<div class="doc">${renderMd(m.minutes)}</div>
+        <div class="foot-hint">${icon('info')}Click a time like <span class="ts" style="pointer-events:none">04:12</span> to see that moment in the transcript.</div>`;
+    } else {
+      body += `<div class="tr">${transcriptHtml(m.transcript || '')}</div>`;
+    }
+  }
+  const meta = [niceDate(m.date, true), m.duration ? fmtDur(m.duration) : '', langs ? 'Spoken: ' + langs : ''].filter(Boolean).join(' · ');
+  const y = scroller.scrollTop, page = 'meeting:' + id + ':' + tab;
+  render(page, `<div class="head"><div class="grow"><h1 class="large-title">${esc(m.title)}</h1>
+      <p class="subtitle">${esc(meta)}</p></div>
+      ${busy ? '' : `<button class="btn icon" title="More" onclick="moreMenu(this)">${icon('more')}</button>`}</div>${tools}${body}`);
+  if (page === lastPage) scroller.scrollTop = y;
+  view.dataset.minutes = m.minutes || '';
+  view.dataset.lang = m.language || 'id';
+  view.dataset.busy = busy ? '1' : '';
+  if (tab === 'transcript') { applySearch(); highlightJump(); }
+  if (busy) timer = setTimeout(refresh, 1500);
+}
+
+function highlightJump() {
+  if (jumpTo === null) return;
+  let best = null;
+  document.querySelectorAll('.line').forEach(el => { if (el.dataset.t !== '' && +el.dataset.t <= jumpTo + 1) best = el; });
+  best = best || document.querySelector('.line');
+  jumpTo = null;
+  if (!best) return;
+  best.classList.add('hl'); best.scrollIntoView({ block: 'center' });
+  setTimeout(() => best.classList.remove('hl'), 2200);
+}
+
+/* ---------------- Menus ---------------- */
+function popMenu(anchor, items) {
+  closeMenu();
+  const el = document.createElement('div'); el.className = 'menu'; el.id = 'menu';
+  el.innerHTML = items.map((it, i) => it === '-' ? '<hr>'
+    : `<button data-i="${i}" class="${it.destructive ? 'destructive' : ''}">${icon(it.icon)}${esc(it.label)}</button>`).join('');
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect(), w = el.offsetWidth;
+  el.style.top = (r.bottom + 6) + 'px';
+  el.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  el.onclick = e => { const b = e.target.closest('button'); if (!b) return; closeMenu(); items[+b.dataset.i].run(); };
+  setTimeout(() => document.addEventListener('mousedown', outside), 0);
+}
+function outside(e) { if (!e.target.closest('#menu')) closeMenu(); }
+function closeMenu() { document.getElementById('menu')?.remove(); document.removeEventListener('mousedown', outside); }
+function download(kind) { const a = document.createElement('a'); a.href = `/api/meetings/${current}/download/${kind}`; document.body.appendChild(a); a.click(); a.remove(); }
+
+function exportMenu(btn) {
+  popMenu(btn, [
+    { label: 'Word Document (.docx)', icon: 'doc', run: () => download('docx') },
+    { label: 'PDF', icon: 'doc', run: () => download('pdf') },
+    { label: 'Markdown (.md)', icon: 'doc', run: () => download('md') },
+    '-',
+    { label: 'Transcript (.txt)', icon: 'doc', run: () => download('transcript') },
+  ]);
+}
+function moreMenu(btn) {
+  const other = view.dataset.lang === 'en' ? 'id' : 'en', items = [];
+  if (view.dataset.minutes) items.push({ label: other === 'en' ? 'Rewrite in English' : 'Rewrite in Bahasa Indonesia', icon: 'globe', run: () => regen(other) });
+  if (view.dataset.minutes) items.push({ label: 'Write the Minutes Again', icon: 'retry', run: () => regen(view.dataset.lang) });
+  if (items.length) items.push('-');
+  items.push({ label: 'Delete Meeting…', icon: 'trash', destructive: true, run: del });
+  popMenu(btn, items);
+}
+
+/* ---------------- Actions ---------------- */
+function startEdit() {
+  editing = true;
+  const card = view.querySelector('.doc');
+  view.querySelector('.toolbar').innerHTML = `<span class="hint" style="margin:0">Editing the minutes. Lines starting with ## are headings, - are bullet points.</span>
+    <span class="grow"></span><button class="btn" onclick="editing=false;refresh()">Cancel</button>
+    <button class="btn primary" onclick="saveEdit()">Save</button>`;
+  view.querySelector('.foot-hint')?.remove();
+  card.outerHTML = `<textarea id="ed" class="editor">${esc(view.dataset.minutes)}</textarea>`;
+  document.getElementById('ed').focus();
+}
+async function saveEdit() {
+  await api(`/api/meetings/${current}/minutes`, json('PUT', { markdown: document.getElementById('ed').value }));
+  editing = false; await refresh(); toast('Changes saved');
+}
+async function regen(language) {
+  try { await api(`/api/meetings/${current}/regenerate`, json('POST', { language })); } catch (e) { say(e.message); }
+  refresh();
+}
+async function copyMinutes() {
+  await copyText(view.dataset.minutes.replace(/\*\*/g, '').replace(/_\(([^)]*)\)_/g, '($1)'));
+  toast('Minutes copied');
+}
+async function del() {
+  if (!await ask('Delete this meeting?', 'Its recording, transcript and minutes will be removed. This can\'t be undone.', { ok: 'Delete', danger: true })) return;
+  await api('/api/meetings/' + current, { method: 'DELETE' }); showNew(); toast('Meeting deleted');
+}
+async function checkReady() {
+  const st = await api('/api/settings');
+  const w = document.getElementById('keyWarn'); if (!w) return;
+  w.innerHTML = st.ready ? '' : `<div class="callout">${icon('warn')}<div class="grow"><strong>Minutes can't be written yet</strong>
+    <div>${st.engine === 'claude_code' ? 'Claude Code was not found on this computer.' : 'The Claude key is not set up yet.'}</div>
+    <button class="btn" onclick="openSettings()">Open Settings…</button></div></div>`;
+}
+
+/* ---------------- Sheets ---------------- */
+function showSettings(st) {
+  document.querySelectorAll('input[name=engine]').forEach(r => r.checked = r.value === st.engine);
+  document.getElementById('ccState').textContent = st.has_claude_code
+    ? 'Recommended. Uses your Claude plan, no key needed. Claude Code must stay logged in.'
+    : 'Claude Code was not found on this computer.';
+  document.getElementById('keyState').textContent = st.has_key ? 'A key is saved.' : 'No key saved yet.';
+  document.getElementById('keyBox').style.display = st.engine === 'api_key' ? '' : 'none';
+}
+async function openSettings() {
+  showSettings(await api('/api/settings'));
+  document.getElementById('keyText').value = '';
+  document.getElementById('settings').showModal();
+}
+async function setEngine(engine) { showSettings(await api('/api/settings/engine', json('PUT', { engine }))); checkReady(); }
+async function saveKey() {
+  try {
+    showSettings(await api('/api/settings/key', json('PUT', { key: document.getElementById('keyText').value })));
+    document.getElementById('keyText').value = ''; checkReady(); toast('Key saved');
+  } catch (e) { say(e.message); }
+}
+function countGlossary() {
+  const n = document.getElementById('glossaryText').value.split('\n').filter(x => x.trim()).length;
+  document.getElementById('glossaryCount').textContent = n ? `${n} ${n === 1 ? 'entry' : 'entries'}` : '';
+}
+async function openGlossary() {
+  const g = await api('/api/glossary');
+  document.getElementById('glossaryText').value = g.words.join('\n');
+  countGlossary();
+  document.getElementById('glossary').showModal();
+}
+async function saveGlossary() {
+  const words = document.getElementById('glossaryText').value.split('\n');
+  await api('/api/glossary', json('PUT', { words }));
+  document.getElementById('glossary').close(); toast('Names & Terms saved');
+}
+
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); showNew(); }
+  if (e.key === 'Escape') closeMenu();
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && tab === 'transcript' && document.getElementById('q')) {
+    e.preventDefault(); document.getElementById('q').focus();
+  }
+});
+showNew();
+api('/api/recording').then(st => { if (st.active) { current = st.id; showRecording(); } });
+setInterval(() => { if (!editing) loadList(); }, 5000);
+</script>
+</body>
+</html>
