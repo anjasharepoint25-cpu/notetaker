@@ -80,6 +80,58 @@ pub fn list_meetings() -> Vec<Meta> {
     names.iter().filter_map(|n| read_meta(n).ok()).collect()
 }
 
+/// About a line of text around the first match, or None.
+fn snippet(text: &str, q: &str) -> Option<String> {
+    let flat: Vec<char> = text
+        .chars()
+        .map(|c| if "#*_|>".contains(c) { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    let lower = |c: &char| c.to_lowercase().next().unwrap_or(*c);
+    let hay: Vec<char> = flat.iter().map(lower).collect();
+    let needle: Vec<char> = q.chars().map(|c| lower(&c)).collect();
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    let i = (0..=hay.len() - needle.len()).find(|&i| hay[i..i + needle.len()] == needle[..])?;
+    let (start, end) = (i.saturating_sub(60), (i + needle.len() + 80).min(flat.len()));
+    let mut out: String = if start > 0 { "…".into() } else { String::new() };
+    out.extend(&flat[start..end]);
+    if end < flat.len() {
+        out.push('…');
+    }
+    Some(out)
+}
+
+/// Meetings whose title, minutes or transcript mention q, newest first.
+pub fn search(q: &str, limit: usize) -> Vec<Meta> {
+    let q = q.trim();
+    if q.is_empty() {
+        return vec![];
+    }
+    let mut found = vec![];
+    for mut meta in list_meetings() {
+        let id = meta.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Ok(folder) = meeting_dir(&id) else { continue };
+        let title = meta.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        let hit = ["minutes.md", "transcript.txt"]
+            .iter()
+            .find_map(|name| fs::read_to_string(folder.join(name)).ok().and_then(|t| snippet(&t, q)));
+        if hit.is_some() || title.contains(&q.to_lowercase()) {
+            meta.insert("snippet".into(), Value::String(hit.unwrap_or_default()));
+            found.push(meta);
+            if found.len() >= limit {
+                break;
+            }
+        }
+    }
+    found
+}
+
 pub fn read_glossary() -> Vec<String> {
     fs::read_to_string(home().join("glossary.txt"))
         .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
@@ -101,7 +153,7 @@ pub fn combined_glossary(meta: &Meta) -> Vec<String> {
         .iter()
         .filter_map(|v| v.as_str().map(String::from))
         .chain(read_glossary())
-        .chain(kamus_terms(&read_kamus()));
+        .chain(kamus_terms(&meeting_kamus(meta)));
     for w in words {
         if !w.trim().is_empty() && !out.contains(&w) {
             out.push(w);
@@ -118,7 +170,38 @@ const DEFAULT_KAMUS: &[&str] = &["kantor"];
 pub struct KamusDomain {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
     pub terms: Vec<String>,
+}
+
+/// Whole-word match; ALL-CAPS words (IT, PLN) must match exactly, so the
+/// English word "it" doesn't count.
+fn in_title(word: &str, title: &str) -> bool {
+    let exact = word.chars().any(|c| c.is_alphabetic()) && word == word.to_uppercase();
+    if word.chars().count() < if exact { 2 } else { 3 } {
+        return false;
+    }
+    let (hay, needle) = if exact { (title.to_string(), word.to_string()) } else { (title.to_lowercase(), word.to_lowercase()) };
+    let is_word = |c: Option<char>| c.map_or(false, |c| c.is_alphanumeric() || c == '_');
+    hay.match_indices(&needle).any(|(i, m)| !is_word(hay[..i].chars().last()) && !is_word(hay[i + m.len()..].chars().next()))
+}
+
+/// Dictionaries whose field the meeting title mentions.
+pub fn detect_kamus(title: &str) -> Vec<String> {
+    kamus_domains()
+        .into_iter()
+        .filter(|d| d.keywords.iter().chain(&d.terms).any(|w| in_title(w, title)))
+        .map(|d| d.id)
+        .collect()
+}
+
+/// The switched-on dictionaries plus the ones the title points to.
+pub fn meeting_kamus(meta: &Meta) -> Vec<String> {
+    let title = meta.get("title").and_then(|t| t.as_str()).unwrap_or("");
+    let mut ids = read_kamus();
+    ids.extend(detect_kamus(title));
+    kamus_domains().into_iter().map(|d| d.id).filter(|k| ids.contains(k)).collect()
 }
 
 pub fn kamus_domains() -> Vec<KamusDomain> {
@@ -232,10 +315,85 @@ mod tests {
     }
 
     #[test]
+    fn snippet_finds_text() {
+        assert_eq!(snippet("## Keputusan\n- Pakai **PLTGU** di Batam", "pltgu").as_deref(), Some("Keputusan - Pakai PLTGU di Batam"));
+        assert!(snippet("abc", "xyz").is_none());
+    }
+
+    #[test]
+    fn title_switches_on_kamus() {
+        assert_eq!(detect_kamus("Rapat anggaran Q1"), vec!["keuangan"]);
+        assert_eq!(detect_kamus("Sprint planning aplikasi"), vec!["it"]);
+        assert!(detect_kamus("Can we do it?").is_empty());
+        assert!(detect_kamus("Kickoff proyek PLTS Bintan").contains(&"energi".to_string()));
+    }
+
+    #[test]
     fn ids_and_slugs() {
         assert_eq!(slugify("Rapat Mingguan: Q1 / Budget!"), "rapat-mingguan-q1-budget");
         assert!(valid_id("20261201-221645-rapat-mingguan-marketing"));
         assert!(!valid_id("../etc"));
         assert!(meeting_dir("../../x").is_err());
     }
+}
+
+// Recordings can be deleted some days after the minutes are ready, to save
+// space; the transcript and the minutes are always kept.
+pub const KEEP_DAYS_CHOICES: [u64; 4] = [0, 7, 30, 90]; // 0 = keep forever
+const AUDIO_EXT: &[&str] = &[
+    "caf", "wav", "m4a", "mp3", "mp4", "mov", "aac", "flac", "ogg", "opus", "webm", "mkv", "m4v", "avi", "wma", "3gp", "audio",
+];
+
+pub fn read_keep_days() -> u64 {
+    let days = settings().get("keep_recordings_days").and_then(|v| v.as_u64()).unwrap_or(0);
+    if KEEP_DAYS_CHOICES.contains(&days) { days } else { 0 }
+}
+
+pub fn write_keep_days(days: u64) -> Result<()> {
+    if !KEEP_DAYS_CHOICES.contains(&days) {
+        return Err(anyhow!("Please choose 7, 30 or 90 days, or keep forever"));
+    }
+    save_setting("keep_recordings_days", serde_json::json!(days))
+}
+
+pub fn is_recording_file(path: &std::path::Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    path.is_file() && (AUDIO_EXT.contains(&ext.as_str()) || name.starts_with("recording."))
+}
+
+/// Delete recordings of finished meetings older than the chosen number of
+/// days. Returns how many files were removed.
+pub fn clean_old_recordings() -> usize {
+    let days = read_keep_days();
+    if days == 0 {
+        return 0;
+    }
+    let Some(cutoff) = std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(days * 86400)) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for meta in list_meetings() {
+        if meta.get("status").and_then(|s| s.as_str()) != Some("done") {
+            continue;
+        }
+        let id = meta.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Ok(folder) = meeting_dir(&id) else { continue };
+        let done_at = fs::metadata(folder.join("minutes.md")).and_then(|m| m.modified());
+        if !matches!(done_at, Ok(t) if t <= cutoff) {
+            continue;
+        }
+        let old: Vec<PathBuf> = fs::read_dir(&folder)
+            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_recording_file(p)).collect())
+            .unwrap_or_default();
+        for p in &old {
+            if fs::remove_file(p).is_ok() {
+                removed += 1;
+            }
+        }
+        if !old.is_empty() {
+            let _ = update_meta(&id, &[("audio_removed", Value::Bool(true))]);
+        }
+    }
+    removed
 }

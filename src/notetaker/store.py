@@ -6,6 +6,7 @@ import json
 from importlib.resources import files
 import os
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,39 @@ def list_meetings() -> list[dict[str, Any]]:
             except (KeyError, json.JSONDecodeError):
                 continue
     return items
+
+
+def _snippet(text: str, q: str) -> str | None:
+    """About a line of text around the first match, or None."""
+    flat = " ".join(re.sub(r"[#*_|>]+", " ", text).split())
+    i = flat.lower().find(q.lower())
+    if i < 0:
+        return None
+    start, end = max(0, i - 60), min(len(flat), i + len(q) + 80)
+    return ("…" if start else "") + flat[start:end] + ("…" if end < len(flat) else "")
+
+
+def search(q: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Meetings whose title, minutes or transcript mention q, newest first."""
+    q = q.strip()
+    if not q:
+        return []
+    found = []
+    for meta in list_meetings():
+        folder = meeting_dir(str(meta["id"]))
+        title = str(meta.get("title") or "")
+        snippet = None
+        for name in ("minutes.md", "transcript.txt"):
+            path = folder / name
+            if path.exists():
+                snippet = _snippet(path.read_text(encoding="utf-8", errors="replace"), q)
+                if snippet:
+                    break
+        if snippet or q.lower() in title.lower():
+            found.append({**meta, "snippet": snippet or ""})
+            if len(found) >= limit:
+                break
+    return found
 
 
 def read_glossary() -> list[str]:
@@ -164,8 +198,79 @@ def kamus_terms(ids: list[str]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _in_title(word: str, title: str) -> bool:
+    """Whole-word match; ALL-CAPS words (IT, PLN) must match exactly, so the
+    English word "it" doesn't count."""
+    exact = word.isupper()
+    if len(word) < (2 if exact else 3):
+        return False
+    pattern = r"(?<!\w)" + re.escape(word) + r"(?!\w)"
+    return re.search(pattern, title, 0 if exact else re.IGNORECASE) is not None
+
+
+def detect_kamus(title: str) -> list[str]:
+    """Dictionaries whose field the meeting title mentions."""
+    return [
+        d["id"]
+        for d in kamus_domains()
+        if any(_in_title(w, title) for w in d.get("keywords", []) + d["terms"])
+    ]
+
+
+def meeting_kamus(meta: dict[str, Any]) -> list[str]:
+    """The switched-on dictionaries plus the ones the title points to."""
+    ids = set(read_kamus()) | set(detect_kamus(str(meta.get("title") or "")))
+    return [d["id"] for d in kamus_domains() if d["id"] in ids]
+
+
 def combined_glossary(meta: dict[str, Any]) -> list[str]:
     """The meeting's own terms, then the current Names & Terms, then the chosen
     dictionaries; your own terms always come first."""
-    words = (meta.get("glossary") or []) + read_glossary() + kamus_terms(read_kamus())
+    words = (meta.get("glossary") or []) + read_glossary() + kamus_terms(meeting_kamus(meta))
     return list(dict.fromkeys(w for w in words if w.strip()))
+
+
+# Recordings can be deleted some days after the minutes are ready, to save
+# space; the transcript and the minutes are always kept.
+KEEP_DAYS_CHOICES = (0, 7, 30, 90)  # 0 = keep forever
+AUDIO_EXT = {".caf", ".wav", ".m4a", ".mp3", ".mp4", ".mov", ".aac", ".flac", ".ogg", ".opus",
+             ".webm", ".mkv", ".m4v", ".avi", ".wma", ".3gp", ".audio"}
+
+
+def read_keep_days() -> int:
+    days = _settings().get("keep_recordings_days", 0)
+    return days if days in KEEP_DAYS_CHOICES else 0
+
+
+def write_keep_days(days: int) -> None:
+    if days not in KEEP_DAYS_CHOICES:
+        raise ValueError(days)
+    _save_setting("keep_recordings_days", days)
+
+
+def is_recording_file(path: Path) -> bool:
+    return path.is_file() and (path.suffix.lower() in AUDIO_EXT or path.name.startswith("recording."))
+
+
+def clean_old_recordings(now: float | None = None) -> int:
+    """Delete recordings of finished meetings older than the chosen number of
+    days. Returns how many files were removed."""
+    days = read_keep_days()
+    if not days:
+        return 0
+    cutoff = (now or time.time()) - days * 86400
+    removed = 0
+    for meta in list_meetings():
+        if meta.get("status") != "done":
+            continue
+        folder = meeting_dir(str(meta["id"]))
+        minutes = folder / "minutes.md"
+        if not minutes.exists() or minutes.stat().st_mtime > cutoff:
+            continue
+        old = [p for p in folder.iterdir() if is_recording_file(p)]
+        for p in old:
+            p.unlink(missing_ok=True)
+            removed += 1
+        if old:
+            update_meta(str(meta["id"]), audio_removed=True)
+    return removed

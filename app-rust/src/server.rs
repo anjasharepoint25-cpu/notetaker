@@ -1,7 +1,7 @@
 //! Local web server for the page: the same /api endpoints as the Python app.
 
 use crate::{minutes, pipeline, recorder, store};
-use axum::extract::{DefaultBodyLimit, Multipart, Path};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query};
 use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -60,6 +60,9 @@ pub fn router() -> Router {
         .route("/api/settings/engine", put(put_engine))
         .route("/api/glossary", get(get_glossary).put(put_glossary))
         .route("/api/kamus", put(put_kamus))
+        .route("/api/search", get(search))
+        .route("/api/email", post(email))
+        .route("/api/settings/recordings", get(get_keep).put(put_keep))
         .route("/api/clipboard", post(clipboard))
         .layer(DefaultBodyLimit::disable())
 }
@@ -68,6 +71,10 @@ pub fn router() -> Router {
 pub fn spawn() -> anyhow::Result<()> {
     pipeline::mark_interrupted();
     recorder::recover_interrupted();
+    std::thread::spawn(|| loop {
+        store::clean_old_recordings();
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+    });
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let listener = rt.block_on(tokio::net::TcpListener::bind(ADDR))?;
     std::thread::spawn(move || {
@@ -341,4 +348,65 @@ async fn clipboard(Json(body): Json<ClipIn>) -> ApiResult<Json<Value>> {
         Ok(Json(json!({"status": "copied"})))
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct SearchIn {
+    #[serde(default)]
+    q: String,
+}
+
+async fn search(Query(p): Query<SearchIn>) -> Json<Vec<store::Meta>> {
+    Json(tokio::task::spawn_blocking(move || store::search(&p.q, 50)).await.unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct KeepIn {
+    days: u64,
+}
+
+async fn get_keep() -> Json<Value> {
+    Json(json!({ "days": store::read_keep_days() }))
+}
+
+async fn put_keep(Json(body): Json<KeepIn>) -> ApiResult<Json<Value>> {
+    store::write_keep_days(body.days).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string()))?;
+    std::thread::spawn(store::clean_old_recordings);
+    Ok(Json(json!({ "days": store::read_keep_days() })))
+}
+
+#[derive(Deserialize)]
+struct EmailIn {
+    subject: String,
+    body: String,
+}
+
+const MAILTO_MAX_BODY: usize = 12000;
+
+fn mail_escape(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Open a new message in the computer's mail app, with the minutes as text.
+async fn email(Json(body): Json<EmailIn>) -> ApiResult<Json<Value>> {
+    let mut text = body.body;
+    if text.chars().count() > MAILTO_MAX_BODY {
+        text = text.chars().take(MAILTO_MAX_BODY).collect::<String>() + "\n\n[…] (full minutes: download the Word or PDF file)";
+    }
+    let url = format!("mailto:?subject={}&body={}", mail_escape(&body.subject), mail_escape(&text));
+    #[cfg(target_os = "macos")]
+    let opened = std::process::Command::new("open").arg(&url).status();
+    #[cfg(windows)]
+    let opened = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).status();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let opened = std::process::Command::new("xdg-open").arg(&url).status();
+    match opened {
+        Ok(s) if s.success() => Ok(Json(json!({"status": "opened"}))),
+        _ => Err(err(StatusCode::INTERNAL_SERVER_ERROR, "No mail app was found on this computer")),
+    }
 }

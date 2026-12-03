@@ -308,3 +308,30 @@ def test_recording_reports_permission_problem(
     with pytest.raises(recorder.RecordingError, match="Screen & System Audio"):
         recorder.start("Call", "online", "id")
     assert recorder.status() == {"active": False}
+
+
+def test_title_switches_on_kamus():
+    from notetaker import store
+    assert store.detect_kamus("Rapat anggaran Q1") == ["keuangan"]
+    assert store.detect_kamus("Sprint planning aplikasi") == ["it"]
+    assert store.detect_kamus("Can we do it?") == []
+    assert "energi" in store.detect_kamus("Kickoff proyek PLTS Bintan")
+
+
+def test_old_recordings_are_cleaned(tmp_path, monkeypatch):
+    import os
+    import time
+    from notetaker import store
+    monkeypatch.setenv("NOTETAKER_HOME", str(tmp_path))
+    folder = tmp_path / "meetings" / "20260101-100000-old"
+    folder.mkdir(parents=True)
+    store.write_meta("20260101-100000-old", {"id": "20260101-100000-old", "title": "Old", "status": "done"})
+    for name in ("mic.caf", "recording.mp3", "minutes.md", "transcript.txt"):
+        (folder / name).write_text("x")
+    old = time.time() - 40 * 86400
+    os.utime(folder / "minutes.md", (old, old))
+    assert store.clean_old_recordings() == 0  # keep forever by default
+    store.write_keep_days(30)
+    assert store.clean_old_recordings() == 2
+    assert sorted(p.name for p in folder.iterdir()) == ["meta.json", "minutes.md", "transcript.txt"]
+    assert store.read_meta("20260101-100000-old")["audio_removed"] is True

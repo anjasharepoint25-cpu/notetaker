@@ -30,6 +30,17 @@ BUSY = {"queued", "waiting", "transcribing", "minutes"}
 LOCKED = BUSY | {"recording"}  # cannot be changed or deleted right now
 
 
+def _cleanup_loop() -> None:
+    import time
+
+    while True:
+        try:
+            store.clean_old_recordings()
+        except OSError:
+            pass
+        time.sleep(3600)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Meetings that were mid-way when the app was closed can't resume."""
@@ -41,6 +52,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
                 error="The app was closed before this finished. Please upload again.",
             )
     recorder.recover_interrupted()
+    threading.Thread(target=_cleanup_loop, daemon=True).start()
     yield
     if recorder.status().get("active"):
         recorder.stop()
@@ -64,6 +76,52 @@ def index() -> str:
 @app.get("/api/meetings")
 def meetings() -> list[dict[str, Any]]:
     return store.list_meetings()
+
+
+class EmailIn(BaseModel):
+    subject: str
+    body: str
+
+
+MAILTO_MAX_BODY = 12000
+
+
+@app.post("/api/email")
+def email(body: EmailIn) -> dict[str, str]:
+    """Open a new message in the computer's mail app, with the minutes as text."""
+    from urllib.parse import quote
+
+    text = body.body
+    if len(text) > MAILTO_MAX_BODY:
+        text = text[:MAILTO_MAX_BODY] + "\n\n[…] (full minutes: download the Word or PDF file)"
+    url = f"mailto:?subject={quote(body.subject)}&body={quote(text)}"
+    if not webbrowser.open(url):
+        raise HTTPException(500, "No mail app was found on this computer")
+    return {"status": "opened"}
+
+
+class KeepIn(BaseModel):
+    days: int
+
+
+@app.get("/api/settings/recordings")
+def get_keep() -> dict[str, int]:
+    return {"days": store.read_keep_days()}
+
+
+@app.put("/api/settings/recordings")
+def put_keep(body: KeepIn) -> dict[str, int]:
+    try:
+        store.write_keep_days(body.days)
+    except ValueError:
+        raise HTTPException(422, "Please choose 7, 30 or 90 days, or keep forever") from None
+    threading.Thread(target=store.clean_old_recordings, daemon=True).start()
+    return {"days": store.read_keep_days()}
+
+
+@app.get("/api/search")
+def search(q: str = "") -> list[dict[str, Any]]:
+    return store.search(q)
 
 
 @app.post("/api/meetings")

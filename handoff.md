@@ -135,3 +135,11 @@ Still to do:
 - Pilihan bidang disimpan di `~/Notetaker/settings.json` → `"kamus"`. Default: kantor.
 - Urutan istilah: istilah sendiri dulu, lalu kamus bergiliran. Hint ke model suara dipotong 420 karakter; Claude dapat daftar lengkap.
 - API: GET/PUT `/api/glossary` (words + kamus), PUT `/api/kamus` `{ids}`.
+
+## 3 Des 2026 (lanjutan)
+- Release v0.1.0 di GitHub berisi installer Windows; README menunjuk ke `releases/latest`.
+- Kamus otomatis dari judul: `keywords` per bidang di kamus.json; `detect_kamus`/`meeting_kamus` (Python & Rust). Kata ALL-CAPS harus persis.
+- Cari rapat: GET `/api/search?q=` (judul, minutes.md, transcript.txt), kotak cari di sidebar, ⌘F.
+- Hapus rekaman lama: setting `keep_recordings_days` (0/7/30/90), GET/PUT `/api/settings/recordings`, jalan tiap jam. Transkrip & notulen tetap.
+- Email notulen: Export → Email… → POST `/api/email` {subject, body} membuka mailto di aplikasi email bawaan.
+- Belum: bedakan pembicara (rencana: sherpa-onnx, pyannote segmentation + embedding). Pasang paket baru ditolak izin; tunggu persetujuan user.

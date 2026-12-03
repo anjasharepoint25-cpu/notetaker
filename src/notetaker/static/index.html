@@ -60,6 +60,15 @@
   html.app.win aside { background: var(--sidebar); }
   .side-top { padding: 4px 12px 10px; }
   .new-btn { width: 100%; justify-content: center; }
+  .find { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 0 8px; height: 28px; border-radius: 7px;
+    background: var(--fill); color: var(--secondary); }
+  .find:focus-within { box-shadow: 0 0 0 2px var(--accent-tint), 0 0 0 1px var(--accent) inset; }
+  .find .i { width: 13px; height: 13px; flex: none; }
+  .find input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--text); outline: none; box-shadow: none; }
+  .find input::-webkit-search-cancel-button { opacity: .5; }
+  .item .s { font-size: 11.5px; color: var(--secondary); line-height: 1.4; margin-top: 2px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .item .s mark { background: rgba(255, 204, 0, .35); color: inherit; border-radius: 2px; }
   #list { flex: 1; overflow-y: auto; padding: 0 10px 10px; }
   .sec { font-size: 11px; font-weight: 600; color: var(--tertiary); padding: 14px 8px 4px; }
   .item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: default;
@@ -260,6 +269,8 @@
   .sheet h3 { margin: 0; font-size: 15px; font-weight: 700; }
   .sheet .hint { margin-bottom: 14px; }
   .sheet textarea { min-height: 220px; line-height: 1.6; }
+  .keep-row { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+  .keep-row select { width: auto; flex: none; }
   .sheet .label { font-size: 12px; font-weight: 600; color: var(--secondary); margin: 14px 0 6px; }
   .sheet .label .dim { font-weight: 400; color: var(--tertiary); }
   #glossary .sheet textarea { min-height: 140px; }
@@ -294,6 +305,9 @@
   <div class="side-top">
     <button class="btn primary new-btn" onclick="showNew()" title="New meeting (⌘N)">
       <svg class="i"><use href="#i-plus"/></svg>New Meeting</button>
+    <label class="find"><svg class="i"><use href="#i-search"/></svg>
+      <input type="search" id="find" placeholder="Search meetings" autocomplete="off" spellcheck="false"
+        oninput="findSoon()" onkeydown="if (event.key === 'Escape') { this.value = ''; findSoon(); this.blur(); }"></label>
   </div>
   <div id="list"></div>
   <div class="side-foot">
@@ -311,7 +325,7 @@
 <dialog id="glossary"><div class="sheet">
   <h3>Names &amp; Terms</h3>
   <p class="hint">Notetaker uses these to spell names and terms correctly in the transcript and the minutes.</p>
-  <div class="label">Built-in dictionaries</div>
+  <div class="label">Built-in dictionaries <span class="dim">· a field also turns on by itself when the meeting title mentions it</span></div>
   <div class="kamus" id="kamusList"></div>
   <div class="label">Your own names &amp; terms <span class="dim">· one per line, used first</span></div>
   <textarea id="glossaryText" placeholder="Budi Santoso&#10;PT Maju Jaya&#10;WB Data Center" oninput="countGlossary()"></textarea>
@@ -332,12 +346,19 @@
       <button class="btn primary" onclick="saveKey()">Save</button></div>
     <p class="hint" style="margin-left:30px">Get one at console.anthropic.com → API Keys. It's saved only on this computer.</p>
   </div>
+  <div class="label">Recordings</div>
+  <div class="keep-row"><span class="grow">Delete the sound recording after the minutes are ready</span>
+    <select id="keepDays" onchange="setKeep(this.value)">
+      <option value="0">Never</option><option value="90">After 90 days</option>
+      <option value="30">After 30 days</option><option value="7">After 7 days</option></select></div>
+  <p class="hint">Saves disk space. The transcript and the minutes are always kept.</p>
   <div class="foot"><span class="grow"></span><button class="btn primary" onclick="settings.close()">Done</button></div>
 </div></dialog>
 
 <div id="toast"><svg class="i"><use href="#i-check"/></svg><span></span></div>
 
 <svg width="0" height="0" style="position:absolute">
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/></symbol>
   <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
   <symbol id="i-book" viewBox="0 0 16 16"><path d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5zM3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3"/></symbol>
   <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v1.8M8 12.7v1.8M14.5 8h-1.8M3.3 8H1.5M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3M12.6 12.6l-1.3-1.3M4.7 4.7 3.4 3.4"/></symbol>
@@ -358,6 +379,7 @@
   <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
   <symbol id="i-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c2 2 2 10.4 0 12.4M8 1.8c-2 2-2 10.4 0 12.4"/></symbol>
   <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="1.8"/><path d="M2 4.5l6 4.5 6-4.5"/></symbol>
   <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3"/></symbol>
   <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
   <symbol id="i-retry" viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v3h3"/></symbol>
@@ -458,9 +480,26 @@ async function api(path, opts = {}) {
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 /* ---------------- Sidebar ---------------- */
+let findTimer = 0;
+function findSoon() { clearTimeout(findTimer); findTimer = setTimeout(loadList, 200); }
+function mark(text, q) {
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  return i < 0 ? esc(text) : esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
+}
 async function loadList() {
-  const items = await api('/api/meetings');
+  const q = (document.getElementById('find')?.value || '').trim();
   const list = document.getElementById('list');
+  if (q) {
+    const found = await api('/api/search?q=' + encodeURIComponent(q));
+    if (q !== document.getElementById('find').value.trim()) return;
+    list.innerHTML = `<div class="sec">${found.length ? found.length + (found.length === 1 ? ' meeting' : ' meetings') : 'No results'}</div>` +
+      (found.length ? found.map(m => `<div class="item ${current === m.id ? 'active' : ''}" onclick="openMeeting('${m.id}')">
+        <div class="txt"><div class="t">${mark(m.title, q)}</div>
+        ${m.snippet ? `<div class="s">${mark(m.snippet, q)}</div>` : ''}</div></div>`).join('')
+        : `<div class="empty-side">No meeting mentions “${esc(q)}”.</div>`);
+    return;
+  }
+  const items = await api('/api/meetings');
   if (!items.length) { list.innerHTML = `<div class="empty-side">No meetings yet.<br>Record or upload one to begin.</div>`; return; }
   let html = '', group = '';
   for (const m of items) {
@@ -761,6 +800,8 @@ function exportMenu(btn) {
     { label: 'PDF', icon: 'doc', run: () => download('pdf') },
     { label: 'Markdown (.md)', icon: 'doc', run: () => download('md') },
     '-',
+    { label: 'Email…', icon: 'mail', run: emailMinutes },
+    '-',
     { label: 'Transcript (.txt)', icon: 'doc', run: () => download('transcript') },
   ]);
 }
@@ -792,8 +833,21 @@ async function regen(language) {
   try { await api(`/api/meetings/${current}/regenerate`, json('POST', { language })); } catch (e) { say(e.message); }
   refresh();
 }
+function plainMinutes() {
+  return view.dataset.minutes.replace(/\*\*/g, '').replace(/_\(([^)]*)\)_/g, '($1)');
+}
+async function emailMinutes() {
+  // plain text for an email: headings without #, table rows as lines
+  const lines = plainMinutes().split('\n')
+    .filter(l => !/^\|(\s*:?-{3,}:?\s*\|)+\s*$/.test(l.trim()))
+    .map(l => /^\|.*\|$/.test(l.trim()) ? '- ' + l.trim().slice(1, -1).split('|').map(c => c.trim()).filter(Boolean).join(' — ') : l)
+    .map(l => l.replace(/^#{1,6}\s+/, ''));
+  const subject = (lines.find(l => l.trim()) || 'Minutes of Meeting').trim();
+  try { await api('/api/email', json('POST', { subject, body: lines.join('\n').trim() })); toast('Opening your mail app…'); }
+  catch (e) { say(e.message); }
+}
 async function copyMinutes() {
-  await copyText(view.dataset.minutes.replace(/\*\*/g, '').replace(/_\(([^)]*)\)_/g, '($1)'));
+  await copyText(plainMinutes());
   toast('Minutes copied');
 }
 async function del() {
@@ -817,8 +871,14 @@ function showSettings(st) {
   document.getElementById('keyState').textContent = st.has_key ? 'A key is saved.' : 'No key saved yet.';
   document.getElementById('keyBox').style.display = st.engine === 'api_key' ? '' : 'none';
 }
+async function setKeep(days) {
+  const r = await api('/api/settings/recordings', json('PUT', { days: Number(days) }));
+  document.getElementById('keepDays').value = String(r.days);
+  toast(r.days ? `Recordings are deleted after ${r.days} days` : 'Recordings are kept');
+}
 async function openSettings() {
   showSettings(await api('/api/settings'));
+  document.getElementById('keepDays').value = String((await api('/api/settings/recordings')).days);
   document.getElementById('keyText').value = '';
   document.getElementById('settings').showModal();
 }
@@ -858,8 +918,9 @@ async function saveGlossary() {
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); showNew(); }
   if (e.key === 'Escape') closeMenu();
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && tab === 'transcript' && document.getElementById('q')) {
-    e.preventDefault(); document.getElementById('q').focus();
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    (tab === 'transcript' && document.getElementById('q') || document.getElementById('find')).focus();
   }
 });
 showNew();
