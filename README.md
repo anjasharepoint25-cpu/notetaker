@@ -33,6 +33,45 @@ Speech-to-text runs on your Mac (Apple Silicon), so the recording stays on the
 computer. Only the transcript text is sent to Claude to write the minutes.
 Meetings are saved in `~/Notetaker/meetings/`.
 
+### Install on Windows
+
+Notetaker also runs on Windows 10 and 11 (64-bit).
+
+1. **Download the installer.** Open the
+   [Windows app builds](https://github.com/anjasharepoint25-cpu/notetaker/actions/workflows/windows.yml),
+   click the newest run with a green tick, scroll down to **Artifacts** and click
+   **Notetaker-Windows-installer**. You need to be signed in to GitHub for this.
+   You get a `.zip` file.
+2. **Unzip it.** Right-click the zip → **Extract All**. Inside is
+   `Notetaker_x.y.z_x64-setup.exe`.
+3. **Run the installer.** Double-click the `.exe`. If Windows shows
+   **"Windows protected your PC"**, click **More info** → **Run anyway** (the app
+   isn't signed with a paid certificate yet). Click through the setup.
+4. **Open Notetaker** from the Start menu.
+5. **Wait for the first-time download.** The first time it opens, Notetaker
+   downloads its speech-to-text model (about 870 MB). Keep the internet on until it
+   finishes. After that it works offline.
+6. **Choose how the minutes are written** under **Settings**:
+   - **Claude Code**: if Claude Code is installed and signed in on this PC, no key
+     is needed.
+   - **API key**: otherwise, paste your Anthropic API key.
+7. **Allow the microphone** the first time you record: if Windows asks, click
+   **Yes**. If nothing is recorded, open **Settings → Privacy & security →
+   Microphone** and turn on **Let desktop apps access your microphone**.
+
+Then use it the same way as on the Mac (steps 2–4 above): **New meeting** →
+**Offline**, **Online** or **Hybrid** → **Start recording**, or upload a file.
+
+Good to know:
+- Speech-to-text runs on the PC's processor, so a long meeting can take a while on
+  older laptops.
+- **Online** and **Hybrid** record the computer's sound output (the call) as well
+  as the microphone. Recording on Windows is new: please report problems in
+  [Issues](https://github.com/anjasharepoint25-cpu/notetaker/issues).
+- Meetings are saved in `C:\Users\<you>\Notetaker\meetings\`.
+- To uninstall: **Settings → Apps → Installed apps → Notetaker → Uninstall**. Your
+  meetings folder is kept.
+
 ---
 
 ## Messy Reporter
