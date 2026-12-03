@@ -245,6 +245,8 @@
   .line.hidden { display: none; }
   .src { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 5px; margin-right: 6px;
     background: var(--fill-strong); color: var(--secondary); vertical-align: 1px; }
+  .src[style] { background: hsl(var(--h) 70% 50% / .14); color: hsl(var(--h) 55% 42%); }
+  @media (prefers-color-scheme: dark) { .src[style] { color: hsl(var(--h) 70% 72%); } }
   .src.Online { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
   mark { background: color-mix(in srgb, #ffd60a 45%, transparent); color: inherit; border-radius: 2px; }
   textarea.editor { min-height: 460px; font: 13px/1.6 ui-monospace, "SF Mono", Menlo, monospace; padding: 16px; border-radius: 12px; }
@@ -269,6 +271,10 @@
   .sheet h3 { margin: 0; font-size: 15px; font-weight: 700; }
   .sheet .hint { margin-bottom: 14px; }
   .sheet textarea { min-height: 220px; line-height: 1.6; }
+  .voice { display: grid; grid-template-columns: 84px 1fr; gap: 4px 12px; align-items: center; padding: 10px 0; }
+  .voice + .voice { border-top: 1px solid var(--separator); }
+  .voice .lab { font-size: 12px; font-weight: 600; color: var(--secondary); }
+  .voice small { grid-column: 2; color: var(--secondary); font-size: 11.5px; line-height: 1.4; text-wrap: pretty; }
   .keep-row { display: flex; align-items: center; gap: 12px; font-size: 13px; }
   .keep-row select { width: auto; flex: none; }
   .sheet .label { font-size: 12px; font-weight: 600; color: var(--secondary); margin: 14px 0 6px; }
@@ -322,6 +328,15 @@
   <div class="foot"><span class="grow"></span>
     <button class="btn" id="askCancel">Cancel</button><button class="btn primary" id="askOk">OK</button></div>
 </div></dialog>
+<dialog id="speakersDlg"><div class="sheet">
+  <h3>Name the Speakers</h3>
+  <p class="hint">Notetaker told the voices apart. Type who each one is; leave it empty to keep "Speaker 1" and so on.</p>
+  <div id="speakerList"></div>
+  <div class="foot"><span class="grow"></span>
+    <button class="btn" onclick="speakersDlg.close()">Cancel</button>
+    <button class="btn primary" onclick="saveSpeakers()">Save</button></div>
+</div></dialog>
+
 <dialog id="glossary"><div class="sheet">
   <h3>Names &amp; Terms</h3>
   <p class="hint">Notetaker uses these to spell names and terms correctly in the transcript and the minutes.</p>
@@ -382,12 +397,14 @@
   <symbol id="i-mail" viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="1.8"/><path d="M2 4.5l6 4.5 6-4.5"/></symbol>
   <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3"/></symbol>
   <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></symbol>
+  <symbol id="i-people" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13.5a4.2 4.2 0 0 1 8.4 0M10.5 3.6a2.2 2.2 0 1 1 0 4.2M12 9.6a4 4 0 0 1 2.2 3.9"/></symbol>
   <symbol id="i-retry" viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v3h3"/></symbol>
   <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.8v.1"/></symbol>
 </svg>
 
 <script>
 const view = document.getElementById('view'), scroller = document.getElementById('scroll');
+let voices = [];
 let current = null, timer = null, tab = 'minutes', editing = false, chosenFile = null, jumpTo = null, query = '';
 const BUSY = ['queued', 'waiting', 'transcribing', 'minutes'];
 let newTab = 'record', mode = 'offline', recTimer = null, lastPage = '';
@@ -691,6 +708,12 @@ function stepsCard(m) {
     <p class="hint">You can leave this open or do something else. An hour-long meeting usually takes a few minutes.</p>`;
 }
 
+function voiceHue(name) {
+  // each speaker gets its own steady colour; the Room/Online/Me tags keep theirs
+  if (['Room', 'Online', 'Me'].includes(name)) return '';
+  let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `style="--h:${[210, 150, 30, 280, 340, 190, 90, 0][h % 8]}"`;
+}
 function transcriptHtml(text) {
   const rows = text.split('\n').filter(l => l.trim()).map(l => {
     const m = /^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$/.exec(l);
@@ -698,7 +721,7 @@ function transcriptHtml(text) {
   });
   if (!rows.length) return `<div class="no-match">The transcript is empty.</div>`;
   return rows.map(r => `<div class="line" data-t="${r.t ? secs(r.t) : ''}" data-text="${esc(r.text.toLowerCase())}">
-      <span class="tm">${r.t}</span><span>${r.src ? `<span class="src ${esc(r.src)}">${esc(r.src)}</span>` : ''}<span class="tx">${esc(r.text)}</span></span></div>`).join('')
+      <span class="tm">${r.t}</span><span>${r.src ? `<span class="src ${esc(r.src)}" ${voiceHue(r.src)}>${esc(r.src)}</span>` : ''}<span class="tx">${esc(r.text)}</span></span></div>`).join('')
     + `<div class="no-match" id="noMatch" hidden>No lines match your search.</div>`;
 }
 
@@ -760,6 +783,7 @@ async function refresh() {
       ${busy ? '' : `<button class="btn icon" title="More" onclick="moreMenu(this)">${icon('more')}</button>`}</div>${tools}${body}`);
   if (page === lastPage) scroller.scrollTop = y;
   view.dataset.minutes = m.minutes || '';
+  voices = m.voices || [];
   view.dataset.lang = m.language || 'id';
   view.dataset.busy = busy ? '1' : '';
   if (tab === 'transcript') { applySearch(); highlightJump(); }
@@ -809,6 +833,7 @@ function moreMenu(btn) {
   const other = view.dataset.lang === 'en' ? 'id' : 'en', items = [];
   if (view.dataset.minutes) items.push({ label: other === 'en' ? 'Rewrite in English' : 'Rewrite in Bahasa Indonesia', icon: 'globe', run: () => regen(other) });
   if (view.dataset.minutes) items.push({ label: 'Write the Minutes Again', icon: 'retry', run: () => regen(view.dataset.lang) });
+  if (voices.length) items.push({ label: 'Name the Speakers…', icon: 'people', run: openSpeakers });
   if (items.length) items.push('-');
   items.push({ label: 'Delete Meeting…', icon: 'trash', destructive: true, run: del });
   popMenu(btn, items);
@@ -845,6 +870,24 @@ async function emailMinutes() {
   const subject = (lines.find(l => l.trim()) || 'Minutes of Meeting').trim();
   try { await api('/api/email', json('POST', { subject, body: lines.join('\n').trim() })); toast('Opening your mail app…'); }
   catch (e) { say(e.message); }
+}
+function openSpeakers() {
+  document.getElementById('speakerList').innerHTML = voices.map(v => `<div class="voice">
+    <span class="lab">${esc(v.label)}</span>
+    <input type="text" data-label="${esc(v.label)}" value="${esc(v.name)}" placeholder="e.g. Pak Budi" maxlength="60">
+    <small>${v.lines} ${v.lines === 1 ? 'line' : 'lines'}${v.sample ? ` · “${esc(v.sample)}”` : ''}</small></div>`).join('');
+  document.getElementById('speakersDlg').showModal();
+}
+async function saveSpeakers() {
+  const names = {};
+  document.querySelectorAll('#speakerList input').forEach(i => { names[i.dataset.label] = i.value; });
+  try { await api(`/api/meetings/${current}/speakers`, json('PUT', { names })); }
+  catch (e) { say(e.message); return; }
+  document.getElementById('speakersDlg').close();
+  await refresh();
+  if (view.dataset.minutes && await ask('Update the minutes with these names?', 'Notetaker writes the minutes again using the new names.', { ok: 'Update Minutes' }))
+    regen(view.dataset.lang);
+  else toast('Speaker names saved');
 }
 async function copyMinutes() {
   await copyText(plainMinutes());

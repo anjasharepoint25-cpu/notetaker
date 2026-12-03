@@ -12,7 +12,16 @@ from . import store
 from .claude_code import generate_minutes_via_claude_code
 from .export import to_docx, to_pdf
 from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
-from .transcribe import Segment, merge_tracks, remove_echo, transcribe, transcript_text
+from . import speakers
+from .transcribe import (
+    Segment,
+    load_audio,
+    merge_tracks,
+    normalize,
+    remove_echo,
+    transcribe,
+    transcript_text,
+)
 
 _transcribe_lock = threading.Lock()  # one transcription at a time (memory-heavy)
 
@@ -104,6 +113,13 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
                 for seg in segs:
                     seg.source = label
                 per_track[label] = segs
+            # tell voices apart; "Me" is only the person recording
+            store.update_meta(meeting_id, message="Recognizing speakers…")
+            first = 1
+            for path, label in tracks:
+                if label != "Me" and per_track.get(label):
+                    audio = normalize(load_audio(str(path)))
+                    first += speakers.label_track(audio, per_track[label], first)
         if "Online" in per_track:
             for local in ("Room", "Me"):
                 if local in per_track:
@@ -142,7 +158,8 @@ def save_transcript(meeting_id: str, segments: list[Segment]) -> None:
         json.dumps([s.to_dict() for s in segments], ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    (folder / "transcript.txt").write_text(transcript_text(segments), encoding="utf-8")
+    names = store.read_meta(meeting_id).get("speakers") or {}
+    (folder / "transcript.txt").write_text(transcript_text(segments, names), encoding="utf-8")
     duration = segments[-1].end if segments else 0.0
     languages = sorted({s.language for s in segments if s.language})
     store.update_meta(meeting_id, duration=duration, languages=languages)
@@ -190,3 +207,15 @@ def regenerate(meeting_id: str, language: Language) -> None:
             )
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def rename_speakers(meeting_id: str, names: dict[str, str]) -> None:
+    """Save the user's names for "Speaker 1", "Speaker 2", … and rewrite the
+    transcript with them (the minutes follow on "Rewrite minutes")."""
+    folder = store.meeting_dir(meeting_id)
+    data = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
+    segments = [Segment(**{k: v for k, v in d.items() if k in Segment.__dataclass_fields__}) for d in data]
+    labels = {s.speaker for s in segments if s.speaker}
+    clean = {k: v.strip()[:60] for k, v in names.items() if k in labels and v.strip()}
+    store.update_meta(meeting_id, speakers=clean)
+    (folder / "transcript.txt").write_text(transcript_text(segments, clean), encoding="utf-8")

@@ -55,6 +55,7 @@ class Segment:
     text: str
     language: str
     source: str = ""  # e.g. "Room", "Online", "Me" when several tracks are recorded
+    speaker: str = ""  # e.g. "Speaker 2" when voices were told apart
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -445,14 +446,16 @@ def format_time(seconds: float) -> str:
     return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
-def transcript_text(segments: list[Segment]) -> str:
-    """Plain-text transcript with timestamps, one line per segment."""
-    return "\n".join(
-        f"[{format_time(seg.start)}] "
-        + (f"[{seg.source}] " if seg.source else "")
-        + seg.text
-        for seg in segments
-    )
+def transcript_text(segments: list[Segment], names: dict[str, str] | None = None) -> str:
+    """Plain-text transcript with timestamps, one line per segment. The tag is
+    the speaker (with the user's name for them, if any), else the track."""
+    names = names or {}
+
+    def tag(seg: Segment) -> str:
+        who = (names.get(seg.speaker) or "").strip() or seg.speaker or seg.source
+        return f"[{who}] " if who else ""
+
+    return "\n".join(f"[{format_time(seg.start)}] {tag(seg)}{seg.text}" for seg in segments)
 
 
 def _words(text: str) -> str:

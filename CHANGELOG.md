@@ -2,15 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on Keep a Changelog, and this project follows semantic
-versioning once the first stable release is published.
-
-## [0.1.0] - 2026-05-31
+## [0.1.0] - 2026-12-03
 
 ### Added
 
-- Initial CSV and Excel loading support.
-- Data cleanup for whitespace, empty rows, empty columns, and column names.
-- JSON and Markdown report rendering.
-- Python API and command-line interface.
-- Initial pytest test suite.
+- Record offline, online and hybrid meetings, or upload a recording.
+- Transcripts in English, Indonesian or a mix, made on your own computer.
+- Minutes of Meeting written by Claude, exported as Word, PDF or Markdown.
+- Names & Terms with built-in dictionaries per field.
+- Search across meetings, emailing the minutes, and deleting old recordings.
+- Mac app (Python) and a Rust/Tauri version for Mac and Windows.

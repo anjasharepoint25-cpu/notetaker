@@ -335,3 +335,24 @@ def test_old_recordings_are_cleaned(tmp_path, monkeypatch):
     assert store.clean_old_recordings() == 2
     assert sorted(p.name for p in folder.iterdir()) == ["meta.json", "minutes.md", "transcript.txt"]
     assert store.read_meta("20260101-100000-old")["audio_removed"] is True
+
+
+def test_speakers_are_assigned_and_renamed(tmp_path, monkeypatch):
+    import json
+    from notetaker import pipeline, speakers, store
+    from notetaker.transcribe import Segment, transcript_text
+    monkeypatch.setenv("NOTETAKER_HOME", str(tmp_path))
+    segs = [Segment(0, 4, "Halo semua", "id"), Segment(5, 8, "Iya halo", "id"), Segment(9, 12, "Lanjut", "id")]
+    turns = [(0.0, 4.2, 7), (4.8, 8.1, 3), (8.9, 12.0, 7)]
+    assert speakers.assign(segs, turns) == 2
+    assert [s.speaker for s in segs] == ["Speaker 1", "Speaker 2", "Speaker 1"]
+    assert transcript_text(segs, {"Speaker 2": "Budi"}).splitlines()[1] == "[00:05] [Budi] Iya halo"
+    one = [Segment(0, 4, "Sendiri", "id")]
+    assert speakers.assign(one, [(0.0, 4.0, 0)]) == 0 and one[0].speaker == ""
+    mid = "20260101-100000-x"
+    (tmp_path / "meetings" / mid).mkdir(parents=True)
+    store.write_meta(mid, {"id": mid, "title": "X", "status": "done"})
+    (tmp_path / "meetings" / mid / "transcript.json").write_text(json.dumps([s.to_dict() for s in segs]))
+    pipeline.rename_speakers(mid, {"Speaker 1": " Ani ", "Speaker 9": "Nobody"})
+    assert store.read_meta(mid)["speakers"] == {"Speaker 1": "Ani"}
+    assert (tmp_path / "meetings" / mid / "transcript.txt").read_text().startswith("[00:00] [Ani] Halo semua")

@@ -106,9 +106,12 @@ the first person and their name is unknown, the owner is "Pembicara" \
 - Open questions: only questions or uncertainties the participants raised and \
 left unresolved. Never add questions about the transcript or the minutes \
 themselves (such as who attended).
-- Who said what: the transcript does not name speakers. Only attribute \
-something to a person when the transcript makes it clear (someone is addressed \
-by name or introduces themself).
+- Who said what: lines may carry a speaker tag such as [Speaker 2] or a name \
+the user gave (e.g. [Pak Budi]). Speaker numbers come from telling voices \
+apart, so they can occasionally be wrong. Use given names; for a numbered \
+speaker, use a real name only when the transcript makes it clear (someone is \
+addressed by name or introduces themself), otherwise don't name them. Without \
+tags, only attribute something to a person when the transcript makes it clear.
 - Source tags: [Me] is the person who recorded, [Room] is people in the meeting \
 room, [Online] is people on the call. Use them to tell groups apart; don't \
 invent names.

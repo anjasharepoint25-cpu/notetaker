@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in contributing to Messy Reporter.
+Thanks for your interest in contributing to Notetaker.
 
 ## Local Setup
 

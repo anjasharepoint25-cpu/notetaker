@@ -136,7 +136,7 @@ Each phase ends with something you can actually use.
 | Transcription on the computer (free, private, a bit slower) or cloud (faster, small cost per hour)? | **On the computer**, cloud as an optional switch |
 | Default MoM language | **Indonesian**, switchable to English |
 | Just you, or a team sharing meetings? | **Just you** for now |
-| Keep it inside this project folder or start a fresh one? | Fresh project folder (this repo currently holds an unrelated "Messy Reporter" tool) |
+| Keep it inside this project folder or start a fresh one? | Fresh project folder |
 
 ---
 

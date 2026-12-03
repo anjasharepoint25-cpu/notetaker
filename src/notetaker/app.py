@@ -183,7 +183,40 @@ def meeting(meeting_id: str) -> dict[str, Any]:
     for key, name in (("transcript", "transcript.txt"), ("minutes", "minutes.md")):
         path = folder / name
         meta[key] = path.read_text(encoding="utf-8") if path.exists() else ""
+    meta["voices"] = _voices(folder, meta.get("speakers") or {})
     return meta
+
+
+def _voices(folder: Path, names: dict[str, str]) -> list[dict[str, Any]]:
+    """The speakers found in the transcript, each with a line they said."""
+    path = folder / "transcript.json"
+    if not path.exists():
+        return []
+    import json
+
+    found: dict[str, dict[str, Any]] = {}
+    for seg in json.loads(path.read_text(encoding="utf-8")):
+        label = seg.get("speaker") or ""
+        if not label:
+            continue
+        v = found.setdefault(label, {"label": label, "name": names.get(label, ""), "lines": 0, "sample": ""})
+        v["lines"] += 1
+        if len(seg.get("text", "")) > len(v["sample"]) and len(seg.get("text", "")) < 160:
+            v["sample"] = seg["text"]
+    return sorted(found.values(), key=lambda v: int(v["label"].split()[-1]) if v["label"].split()[-1].isdigit() else 0)
+
+
+class SpeakerNames(BaseModel):
+    names: dict[str, str]
+
+
+@app.put("/api/meetings/{meeting_id}/speakers")
+def name_speakers(meeting_id: str, body: SpeakerNames) -> dict[str, Any]:
+    meta = _meta_or_404(meeting_id)
+    if meta.get("status") in LOCKED:
+        raise HTTPException(409, "Please wait until this meeting is ready")
+    pipeline.rename_speakers(meeting_id, body.names)
+    return meeting(meeting_id)
 
 
 class MinutesEdit(BaseModel):
