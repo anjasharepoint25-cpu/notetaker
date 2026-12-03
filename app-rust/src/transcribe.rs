@@ -45,6 +45,9 @@ pub struct Segment {
     pub language: String,
     #[serde(default)]
     pub source: String,
+    /// e.g. "Speaker 2" when voices were told apart
+    #[serde(default)]
+    pub speaker: String,
 }
 
 pub type Progress<'a> = &'a dyn Fn(f32, &str);
@@ -270,6 +273,7 @@ pub fn split_sentences(seg: &Segment) -> Vec<Segment> {
                 text: p,
                 language: seg.language.clone(),
                 source: seg.source.clone(),
+                speaker: seg.speaker.clone(),
             };
             t += dur;
             s
@@ -491,6 +495,7 @@ fn decode(
             text,
             language: lang.to_string(),
             source: String::new(),
+            speaker: String::new(),
         });
     }
     Ok(out)
@@ -626,12 +631,16 @@ pub fn format_time(seconds: f32) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
 }
 
-pub fn transcript_text(segments: &[Segment]) -> String {
+/// One line per segment. The tag is the speaker (with the user's name for
+/// them, if any), else the track.
+pub fn transcript_text(segments: &[Segment], names: &std::collections::HashMap<String, String>) -> String {
     segments
         .iter()
         .map(|s| {
-            let src = if s.source.is_empty() { String::new() } else { format!("[{}] ", s.source) };
-            format!("[{}] {}{}", format_time(s.start), src, s.text)
+            let named = names.get(&s.speaker).map(|n| n.trim()).unwrap_or("");
+            let who = [named, s.speaker.as_str(), s.source.as_str()].into_iter().find(|w| !w.is_empty()).unwrap_or("");
+            let tag = if who.is_empty() { String::new() } else { format!("[{who}] ") };
+            format!("[{}] {}{}", format_time(s.start), tag, s.text)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -668,7 +677,7 @@ mod tests {
     use super::*;
 
     fn seg(start: f32, end: f32, text: &str, source: &str) -> Segment {
-        Segment { start, end, text: text.into(), language: "id".into(), source: source.into() }
+        Segment { start, end, text: text.into(), language: "id".into(), source: source.into(), ..Default::default() }
     }
 
     #[test]
@@ -716,6 +725,6 @@ mod tests {
         let kept = remove_echo(mic, &sys);
         assert_eq!(kept.len(), 1);
         let all = merge_tracks(vec![kept, sys]);
-        assert_eq!(transcript_text(&all), "[00:01] [Online] We can finish by Friday.\n[00:05] [Me] oke siap");
+        assert_eq!(transcript_text(&all, &Default::default()), "[00:01] [Online] We can finish by Friday.\n[00:05] [Me] oke siap");
     }
 }

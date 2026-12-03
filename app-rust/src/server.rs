@@ -50,6 +50,7 @@ pub fn router() -> Router {
         .route("/api/meetings", get(meetings).post(upload))
         .route("/api/meetings/{id}", get(meeting).delete(delete))
         .route("/api/meetings/{id}/minutes", put(edit_minutes))
+        .route("/api/meetings/{id}/speakers", put(name_speakers))
         .route("/api/meetings/{id}/regenerate", post(regenerate))
         .route("/api/meetings/{id}/download/{kind}", get(download))
         .route("/api/recording", get(recording_status).post(start_recording))
@@ -131,6 +132,7 @@ async fn meeting(Path(id): Path<String>) -> ApiResult<Json<store::Meta>> {
         for (key, name) in [("transcript", "transcript.txt"), ("minutes", "minutes.md")] {
             meta.insert(key.into(), json!(std::fs::read_to_string(folder.join(name)).unwrap_or_default()));
         }
+        meta.insert("voices".into(), json!(pipeline::voices(&id)));
         Ok(Json(meta))
     })
     .await
@@ -409,4 +411,23 @@ async fn email(Json(body): Json<EmailIn>) -> ApiResult<Json<Value>> {
         Ok(s) if s.success() => Ok(Json(json!({"status": "opened"}))),
         _ => Err(err(StatusCode::INTERNAL_SERVER_ERROR, "No mail app was found on this computer")),
     }
+}
+
+#[derive(Deserialize)]
+struct SpeakerNames {
+    names: std::collections::HashMap<String, String>,
+}
+
+async fn name_speakers(Path(id): Path<String>, Json(body): Json<SpeakerNames>) -> ApiResult<Json<store::Meta>> {
+    let id2 = id.clone();
+    blocking(move || {
+        let meta = meta_or_404(&id2)?;
+        let status = meta.get("status").and_then(|s| s.as_str()).unwrap_or("");
+        if pipeline::BUSY.contains(&status) || status == "recording" {
+            return Err(err(StatusCode::CONFLICT, "Please wait until this meeting is ready"));
+        }
+        pipeline::rename_speakers(&id2, &body.names).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    })
+    .await?;
+    meeting(Path(id)).await
 }

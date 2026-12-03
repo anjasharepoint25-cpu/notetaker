@@ -95,7 +95,7 @@ What goes where:
 - Decisions: only things the group explicitly agreed or chose in the meeting ("kita putuskan", "sepakat", "oke, kita pakai X", "agreed"). Status updates, plans or announcements by one person are not decisions; put them in the summary or as action items.
 - Action items: concrete tasks someone will do. If the owner or due date was not said, write that it was not set instead of guessing. If someone commits in the first person and their name is unknown, the owner is "Pembicara" (Indonesian) or "Speaker" (English).
 - Open questions: only questions or uncertainties the participants raised and left unresolved. Never add questions about the transcript or the minutes themselves (such as who attended).
-- Who said what: the transcript does not name speakers. Only attribute something to a person when the transcript makes it clear (someone is addressed by name or introduces themself).
+- Who said what: lines may carry a speaker tag such as [Speaker 2] or a name the user gave (e.g. [Pak Budi]). Speaker numbers come from telling voices apart, so they can occasionally be wrong. Use given names; for a numbered speaker, use a real name only when the transcript makes it clear (someone is addressed by name or introduces themself), otherwise don't name them. Without tags, only attribute something to a person when the transcript makes it clear.
 - Source tags: [Me] is the person who recorded, [Room] is people in the meeting room, [Online] is people on the call. Use them to tell groups apart; don't invent names.
 
 Style:

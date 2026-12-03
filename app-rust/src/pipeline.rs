@@ -65,7 +65,7 @@ pub fn write_minutes(id: &str, language: &str) -> Result<(), MinutesError> {
 pub fn save_transcript(id: &str, segments: &[Segment]) -> Result<()> {
     let folder = store::meeting_dir(id)?;
     fs::write(folder.join("transcript.json"), serde_json::to_string_pretty(segments)?)?;
-    fs::write(folder.join("transcript.txt"), transcribe::transcript_text(segments))?;
+    fs::write(folder.join("transcript.txt"), transcribe::transcript_text(segments, &speaker_names(id)))?;
     let duration = segments.last().map(|s| s.end).unwrap_or(0.0);
     let mut langs: Vec<String> = segments.iter().map(|s| s.language.clone()).filter(|l| !l.is_empty()).collect();
     langs.sort();
@@ -100,6 +100,17 @@ fn process(id: &str, tracks: Vec<Track>, language: &str) {
                     s.source = label.clone();
                 }
                 per_track.insert(label.clone(), segs);
+            }
+            // tell voices apart; "Me" is only the person recording
+            set(id, &[("message", json!("Recognizing speakers…"))]);
+            let mut first = 1;
+            for (path, label) in &tracks {
+                if label == "Me" {
+                    continue;
+                }
+                if let (Some(segs), Ok(audio)) = (per_track.get_mut(label), crate::audio::load(path)) {
+                    first += crate::speakers::label_track(&transcribe::normalize(&audio), segs, first);
+                }
             }
         }
         if let Some(online) = per_track.get("Online").cloned() {
@@ -186,4 +197,60 @@ pub fn mark_interrupted() {
             }
         }
     }
+}
+
+fn speaker_names(id: &str) -> std::collections::HashMap<String, String> {
+    store::read_meta(id)
+        .ok()
+        .and_then(|m| m.get("speakers").cloned())
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+pub fn read_segments(id: &str) -> Result<Vec<Segment>> {
+    let text = fs::read_to_string(store::meeting_dir(id)?.join("transcript.json"))?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+/// Save the user's names for "Speaker 1", "Speaker 2", … and rewrite the
+/// transcript with them (the minutes follow on "Write the minutes again").
+pub fn rename_speakers(id: &str, names: &std::collections::HashMap<String, String>) -> Result<()> {
+    let segments = read_segments(id)?;
+    let labels: Vec<&str> = segments.iter().map(|s| s.speaker.as_str()).filter(|s| !s.is_empty()).collect();
+    let clean: std::collections::HashMap<String, String> = names
+        .iter()
+        .filter(|(k, v)| labels.contains(&k.as_str()) && !v.trim().is_empty())
+        .map(|(k, v)| (k.clone(), v.trim().chars().take(60).collect()))
+        .collect();
+    store::update_meta(id, &[("speakers", json!(clean))])?;
+    let folder = store::meeting_dir(id)?;
+    fs::write(folder.join("transcript.txt"), transcribe::transcript_text(&segments, &clean))?;
+    Ok(())
+}
+
+/// The speakers in the transcript, each with a line they said.
+pub fn voices(id: &str) -> Vec<Value> {
+    let names = speaker_names(id);
+    let mut found: Vec<(String, usize, String)> = vec![];
+    for s in read_segments(id).unwrap_or_default() {
+        if s.speaker.is_empty() {
+            continue;
+        }
+        let i = match found.iter().position(|v| v.0 == s.speaker) {
+            Some(i) => i,
+            None => {
+                found.push((s.speaker.clone(), 0, String::new()));
+                found.len() - 1
+            }
+        };
+        found[i].1 += 1;
+        if s.text.chars().count() > found[i].2.chars().count() && s.text.chars().count() < 160 {
+            found[i].2 = s.text.clone();
+        }
+    }
+    found.sort_by_key(|v| v.0.rsplit(' ').next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0));
+    found
+        .into_iter()
+        .map(|(label, lines, sample)| json!({"name": names.get(&label).cloned().unwrap_or_default(), "label": label, "lines": lines, "sample": sample}))
+        .collect()
 }

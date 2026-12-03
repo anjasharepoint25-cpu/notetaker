@@ -32,3 +32,6 @@ tauri-build = { version = "2", features = [] }
 [target.'cfg(windows)'.dependencies]
 cpal = "0.16"
 hound = "3"
+# speaker diarization; "static" builds sherpa-onnx into the app (no extra files).
+# Windows only: on the Mac the Python app does this.
+sherpa-rs-sys = { version = "0.6.8", features = ["static"] }

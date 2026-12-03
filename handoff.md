@@ -143,5 +143,5 @@ Still to do:
 - Hapus rekaman lama: setting `keep_recordings_days` (0/7/30/90), GET/PUT `/api/settings/recordings`, jalan tiap jam. Transkrip & notulen tetap.
 - Email notulen: Export → Email… → POST `/api/email` {subject, body} membuka mailto di aplikasi email bawaan.
 - Bedakan pembicara (Mac/Python saja): `src/notetaker/speakers.py` pakai sherpa-onnx, pyannote-segmentation-3-0 (int8) + 3D-Speaker CAM++ zh_en, threshold 0.8 (dites di WB Internal: 2 orang, 37 dtk untuk 4 menit). Model ~30 MB diunduh otomatis ke ~/Notetaker/models. Track "Me" tidak dibedakan. Nama dari user di meta `speakers`; PUT `/api/meetings/{id}/speakers`; menu More → Name the Speakers…
-- Rust/Windows belum punya pembeda pembicara (kandidat: crate sherpa-rs).
+- Windows (Rust) juga membedakan pembicara: `app-rust/src/speakers.rs` lewat sherpa-rs-sys (static, khusus Windows; paket Mac-nya 366 MB jadi tidak dipakai). Notetaker Rust di Mac tidak punya fitur ini.
 - Messy Reporter dihapus dari proyek.
