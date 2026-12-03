@@ -1,0 +1,5 @@
+# Windows: link the C runtime statically. The speaker library (sherpa-onnx,
+# "static" build) uses it, so everything else must too, or linking fails
+# (LNK2038 RuntimeLibrary mismatch). It also means no VC++ runtime install.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
