@@ -129,3 +129,9 @@ Still to do:
 - Work happens in the worktree `.claude/worktrees/hybrid-meeting-notetaker-plan-1835de/`. Files are copied with rsync to the main folder `~/Notetaker Apps /`. The git repo is the home folder, so don't use git there.
 - Test recordings are in the session scratchpad (`sample/meeting2.m4a`, `usertest/mic.caf`). They may be gone after a restart; ask the user for a recording if so.
 - `app-rust/target/` is the build folder (1.3 GB). It is safe to delete, and Cargo rebuilds it.
+
+## Kamus bawaan (3 Des 2026)
+- `src/notetaker/static/kamus.json`: 4 bidang (energi, keuangan, it, kantor). Dipakai Python & Rust (include_str!).
+- Pilihan bidang disimpan di `~/Notetaker/settings.json` → `"kamus"`. Default: kantor.
+- Urutan istilah: istilah sendiri dulu, lalu kamus bergiliran. Hint ke model suara dipotong 420 karakter; Claude dapat daftar lengkap.
+- API: GET/PUT `/api/glossary` (words + kamus), PUT `/api/kamus` `{ids}`.

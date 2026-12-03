@@ -37,7 +37,7 @@ def write_minutes(meeting_id: str, language: Language) -> None:
         error=None,
     )
     # use the newest Names & terms too, so fixing a name and rewriting works
-    glossary = list(dict.fromkeys((meta.get("glossary") or []) + store.read_glossary()))
+    glossary = store.combined_glossary(meta)
     if store.read_engine() == "claude_code":
         minutes = generate_minutes_via_claude_code(
             transcript, meta["title"], language, glossary
@@ -99,13 +99,7 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
                     )
 
                 segs = transcribe(
-                    str(path),
-                    list(
-                        dict.fromkeys(
-                            (meta.get("glossary") or []) + store.read_glossary()
-                        )
-                    ),
-                    progress=progress,
+                    str(path), store.combined_glossary(meta), progress=progress
                 )
                 for seg in segs:
                     seg.source = label

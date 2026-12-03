@@ -59,7 +59,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 messy_reporter = ["py.typed"]
-notetaker = ["static/*.html", "py.typed"]
+notetaker = ["static/*.html", "static/*.json", "py.typed"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"

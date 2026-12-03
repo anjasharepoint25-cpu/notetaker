@@ -37,7 +37,7 @@ const HALLUCINATIONS: &[&str] = &[
 const MIXED_LANGUAGE_HINT: &str = "Rapat ini campuran Bahasa Indonesia dan English. \
 Kita perlu follow up sama client minggu depan, oke? Let's finalize the timeline dulu.";
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Segment {
     pub start: f32,
     pub end: f32,
@@ -66,6 +66,25 @@ fn percentile(values: &[f32], p: f32) -> f32 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let idx = ((v.len() - 1) as f32 * p / 100.0).round() as usize;
     v[idx.min(v.len() - 1)]
+}
+
+/// Bring a quiet recording (mic far away or turned down) up to a normal level,
+/// so speech isn't mistaken for silence and the model doesn't have to guess.
+pub fn normalize(audio: &[f32]) -> Vec<f32> {
+    let step = (audio.len() / 200_000).max(1);
+    let mut peaks: Vec<f32> = audio.iter().step_by(step).map(|x| x.abs()).collect();
+    if peaks.is_empty() {
+        return audio.to_vec();
+    }
+    // the loudest 0.1% are clicks and bumps; aim the rest of the peaks at 0.7
+    let k = ((peaks.len() as f32) * 0.999) as usize;
+    let k = k.min(peaks.len() - 1);
+    let peak = *peaks.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)).1;
+    let gain = if peak > 1e-4 { (0.7 / peak).clamp(1.0, 30.0) } else { 1.0 };
+    if gain <= 1.05 {
+        return audio.to_vec();
+    }
+    audio.iter().map(|x| (x * gain).clamp(-1.0, 1.0)).collect()
 }
 
 /// (start, end) sample ranges, one per utterance, cut at pauses.
@@ -156,9 +175,22 @@ pub fn split_points(audio: &[f32]) -> Vec<(usize, usize)> {
 pub fn build_prompt(glossary: &[String]) -> String {
     // Earlier text is deliberately left out: if it is in the other language,
     // it pushes Whisper to translate.
+    // Whisper reads at most ~220 tokens of prompt: the first terms matter most
+    // (your own terms, then the dictionaries)
+    const TERMS_CHARS: usize = 420;
+    let mut terms: Vec<&str> = vec![];
+    let mut len = 0;
+    for t in glossary {
+        let add = t.chars().count() + if terms.is_empty() { 0 } else { 2 };
+        if len + add > TERMS_CHARS {
+            break;
+        }
+        len += add;
+        terms.push(t);
+    }
     let mut p = MIXED_LANGUAGE_HINT.to_string();
-    if !glossary.is_empty() {
-        p.push_str(&format!(" Nama & istilah / Names & terms: {}.", glossary.join(", ")));
+    if !terms.is_empty() {
+        p.push_str(&format!(" Nama & istilah / Names & terms: {}.", terms.join(", ")));
     }
     p
 }
@@ -180,13 +212,21 @@ pub fn pack_windows(ranges: &[(usize, usize)], langs: &[String]) -> Vec<Vec<(usi
     windows
 }
 
-/// Short or unsure bits ("uhh", "oke") take the language around them.
+/// Short or unsure bits ("uhh", "oke") take the language around them. Switching
+/// away from the meeting's main language needs a clearer signal, because a
+/// misjudged line comes out as a made-up translation.
 pub fn smooth_languages(detected: &[(String, f32)], durations: &[f32]) -> Vec<String> {
     let mut langs: Vec<String> = detected.iter().map(|(l, _)| l.clone()).collect();
+    let spoken = |lang: &str| -> f32 {
+        detected.iter().zip(durations).filter(|((l, _), _)| l == lang).map(|(_, d)| d).sum()
+    };
+    let main = if spoken("en") > spoken("id") { "en" } else { "id" };
     let sure: Vec<bool> = detected
         .iter()
         .zip(durations)
-        .map(|((_, conf), dur)| *conf >= 0.8 && *dur >= 2.5)
+        .map(|((lang, conf), dur)| {
+            if lang == main { *conf >= 0.8 && *dur >= 2.5 } else { *conf >= 0.9 && *dur >= 2.0 }
+        })
         .collect();
     for i in 0..langs.len() {
         if sure[i] {
@@ -194,9 +234,7 @@ pub fn smooth_languages(detected: &[(String, f32)], durations: &[f32]) -> Vec<St
         }
         let before = (0..i).rev().find(|&j| sure[j]).map(|j| detected[j].0.clone());
         let after = (i + 1..langs.len()).find(|&j| sure[j]).map(|j| detected[j].0.clone());
-        if let Some(l) = before.or(after) {
-            langs[i] = l;
-        }
+        langs[i] = before.or(after).unwrap_or_else(|| main.to_string());
     }
     langs
 }
@@ -249,9 +287,44 @@ pub fn words(text: &str) -> String {
     re.find_iter(&text.to_lowercase()).map(|m| m.as_str()).collect::<Vec<_>>().join(" ")
 }
 
+/// Phrases Whisper likes to invent in silence or noise when said on their own.
+const FILLER_ALONE: &[&str] = &["terima kasih", "thank you", "thanks", "okay", "ok", "oke", "ya", "bye"];
+
+/// Keep a decoded line? Drops likely silence and guesses, like the Python version.
+pub fn usable(text: &str, no_speech: f32, avg_logprob: f32) -> bool {
+    if no_speech > 0.6 && avg_logprob < -1.0 {
+        return false; // silence
+    }
+    if avg_logprob < -1.5 {
+        return false; // guessing
+    }
+    let w = words(text);
+    if no_speech > 0.3 && FILLER_ALONE.contains(&w.as_str()) {
+        return false; // a lone "terima kasih" in a quiet bit
+    }
+    true
+}
+
+/// "Okay. Okay. Okay." in a row: keep only the first short repeat.
+pub fn drop_repeats(segments: Vec<Segment>) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::with_capacity(segments.len());
+    for seg in segments {
+        let w = words(&seg.text);
+        let repeat = out.last().is_some_and(|prev: &Segment| {
+            words(&prev.text) == w && w.split(' ').count() <= 4 && seg.start - prev.end < 10.0
+        });
+        if !repeat {
+            out.push(seg);
+        }
+    }
+    out
+}
+
 pub fn is_hallucination(text: &str) -> bool {
+    static SOUND_LABEL: OnceLock<Regex> = OnceLock::new(); // *chewing*, [music], (laughs)
+    let label = SOUND_LABEL.get_or_init(|| Regex::new(r"^\s*[*\[(♪].*[*\])♪]\s*$").unwrap());
     let low = words(text);
-    low.is_empty() || HALLUCINATIONS.iter().any(|p| low.contains(p))
+    low.is_empty() || label.is_match(text) || HALLUCINATIONS.iter().any(|p| low.contains(p))
 }
 
 /// A line that repeats the same few words over and over (Whisper looping).
@@ -393,7 +466,21 @@ fn decode(
     for i in 0..state.full_n_segments() {
         let Some(seg) = state.get_segment(i) else { continue };
         let text = seg.to_str_lossy().map(|t| t.trim().to_string()).unwrap_or_default();
-        if text.is_empty() || seg.no_speech_probability() > 0.8 {
+        let no_speech = seg.no_speech_probability();
+        if text.is_empty() || no_speech > 0.8 {
+            continue;
+        }
+        // how sure the model was of the words it wrote (same rule as the Python version)
+        let logprobs: Vec<f32> = (0..seg.n_tokens())
+            .filter_map(|t| seg.get_token(t))
+            .filter(|tok| {
+                let s = tok.to_str_lossy().unwrap_or_default();
+                !(s.starts_with("[_") || s.starts_with("<|"))
+            })
+            .map(|tok| tok.token_data().plog)
+            .collect();
+        let avg = if logprobs.is_empty() { 0.0 } else { logprobs.iter().sum::<f32>() / logprobs.len() as f32 };
+        if !usable(&text, no_speech, avg) {
             continue;
         }
         let start = (seg.start_timestamp() as f32 / 100.0).min(duration);
@@ -472,6 +559,8 @@ pub fn transcribe(path: &Path, glossary: &[String], progress: Progress) -> Resul
 }
 
 pub fn transcribe_samples(audio: &[f32], glossary: &[String], progress: Progress) -> Result<Vec<Segment>> {
+    let louder = normalize(audio);
+    let audio = louder.as_slice();
     let ranges = split_points(audio);
     if ranges.is_empty() {
         return Ok(vec![]);
@@ -525,7 +614,7 @@ pub fn transcribe_samples(audio: &[f32], glossary: &[String], progress: Progress
         }
     }
     progress(1.0, "Transcription finished");
-    Ok(segments)
+    Ok(drop_repeats(segments))
 }
 
 // ---------------------------------------------------------------------------
@@ -597,6 +686,12 @@ mod tests {
 
     #[test]
     fn sentences_and_filters() {
+        assert!(is_hallucination("*chewing*") && is_hallucination("[Music]") && !is_hallucination("PLTU (Batam) ok"));
+        assert!(!usable("Terima kasih.", 0.5, -0.3) && usable("Terima kasih semuanya.", 0.5, -0.3));
+        assert!(!usable("Apa?", 0.7, -1.2) && !usable("x", 0.0, -1.6));
+        let line = |t: &str, s: f32| Segment { start: s, end: s + 1.0, text: t.into(), ..Default::default() };
+        let kept = drop_repeats(vec![line("Okay.", 0.0), line("Okay.", 2.0), line("Okay.", 4.0), line("Lanjut", 6.0)]);
+        assert_eq!(kept.len(), 2);
         let parts = split_sentences(&seg(0.0, 10.0, "Oke, mulai. Morning everyone! Siap?", ""));
         assert_eq!(parts.len(), 3);
         assert_eq!(parts[1].text, "Morning everyone!");

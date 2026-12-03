@@ -260,6 +260,16 @@
   .sheet h3 { margin: 0; font-size: 15px; font-weight: 700; }
   .sheet .hint { margin-bottom: 14px; }
   .sheet textarea { min-height: 220px; line-height: 1.6; }
+  .sheet .label { font-size: 12px; font-weight: 600; color: var(--secondary); margin: 14px 0 6px; }
+  .sheet .label .dim { font-weight: 400; color: var(--tertiary); }
+  #glossary .sheet textarea { min-height: 140px; }
+  .kamus { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kamus label { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; cursor: pointer;
+    background: var(--group); border: 1px solid var(--separator); transition-property: border-color, background-color; transition-duration: .12s; }
+  .kamus label:has(input:checked) { border-color: var(--accent); background: var(--accent-tint); }
+  .kamus input { margin: 2px 0 0; accent-color: var(--accent); }
+  .kamus strong { display: block; font-size: 13px; font-weight: 600; }
+  .kamus small { display: block; color: var(--secondary); font-size: 11.5px; line-height: 1.4; margin-top: 2px; text-wrap: pretty; }
   .sheet .foot { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
   .sheet .foot .grow { flex: 1; color: var(--secondary); font-size: 12px; }
   .choice { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 10px; margin-top: 8px;
@@ -300,8 +310,10 @@
 </div></dialog>
 <dialog id="glossary"><div class="sheet">
   <h3>Names &amp; Terms</h3>
-  <p class="hint">One per line: people's names, company or product names, abbreviations.
-    Notetaker uses this list to spell them correctly in the transcript and the minutes.</p>
+  <p class="hint">Notetaker uses these to spell names and terms correctly in the transcript and the minutes.</p>
+  <div class="label">Built-in dictionaries</div>
+  <div class="kamus" id="kamusList"></div>
+  <div class="label">Your own names &amp; terms <span class="dim">· one per line, used first</span></div>
   <textarea id="glossaryText" placeholder="Budi Santoso&#10;PT Maju Jaya&#10;WB Data Center" oninput="countGlossary()"></textarea>
   <div class="foot"><span class="grow" id="glossaryCount"></span>
     <button class="btn" onclick="glossary.close()">Cancel</button>
@@ -821,8 +833,18 @@ function countGlossary() {
   const n = document.getElementById('glossaryText').value.split('\n').filter(x => x.trim()).length;
   document.getElementById('glossaryCount').textContent = n ? `${n} ${n === 1 ? 'entry' : 'entries'}` : '';
 }
+function showKamus(list) {
+  document.getElementById('kamusList').innerHTML = (list || []).map(d => `<label>
+    <input type="checkbox" ${d.on ? 'checked' : ''} value="${esc(d.id)}" onchange="saveKamus()">
+    <span><strong>${esc(d.label)}</strong><small>${d.count} terms · ${d.sample.map(esc).join(', ')}…</small></span></label>`).join('');
+}
+async function saveKamus() {
+  const ids = [...document.querySelectorAll('#kamusList input:checked')].map(i => i.value);
+  showKamus((await api('/api/kamus', json('PUT', { ids }))).kamus);
+}
 async function openGlossary() {
   const g = await api('/api/glossary');
+  showKamus(g.kamus);
   document.getElementById('glossaryText').value = g.words.join('\n');
   countGlossary();
   document.getElementById('glossary').showModal();

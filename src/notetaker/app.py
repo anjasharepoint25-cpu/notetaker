@@ -227,15 +227,42 @@ def put_engine(body: EngineIn) -> Settings:
     return get_settings()
 
 
+class KamusIn(BaseModel):
+    ids: list[str]
+
+
+def _glossary_state() -> dict[str, Any]:
+    chosen = store.read_kamus()
+    return {
+        "words": store.read_glossary(),
+        "kamus": [
+            {
+                "id": d["id"],
+                "label": d["label"],
+                "count": len(d["terms"]),
+                "sample": d["terms"][:8],
+                "on": d["id"] in chosen,
+            }
+            for d in store.kamus_domains()
+        ],
+    }
+
+
 @app.get("/api/glossary")
-def get_glossary() -> Glossary:
-    return Glossary(words=store.read_glossary())
+def get_glossary() -> dict[str, Any]:
+    return _glossary_state()
 
 
 @app.put("/api/glossary")
-def put_glossary(body: Glossary) -> Glossary:
+def put_glossary(body: Glossary) -> dict[str, Any]:
     store.write_glossary(body.words)
-    return Glossary(words=store.read_glossary())
+    return _glossary_state()
+
+
+@app.put("/api/kamus")
+def put_kamus(body: KamusIn) -> dict[str, Any]:
+    store.write_kamus(body.ids)
+    return _glossary_state()
 
 
 def main() -> None:

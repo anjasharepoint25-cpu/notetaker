@@ -92,16 +92,90 @@ pub fn write_glossary(words: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The glossary saved with the meeting plus the current one, without repeats.
+/// The meeting's own terms, then the current Names & Terms, then the chosen
+/// dictionaries, without repeats; your own terms always come first.
 pub fn combined_glossary(meta: &Meta) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let saved = meta.get("glossary").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    for w in saved.iter().filter_map(|v| v.as_str().map(String::from)).chain(read_glossary()) {
-        if !out.contains(&w) {
+    let words = saved
+        .iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .chain(read_glossary())
+        .chain(kamus_terms(&read_kamus()));
+    for w in words {
+        if !w.trim().is_empty() && !out.contains(&w) {
             out.push(w);
         }
     }
     out
+}
+
+// Built-in dictionaries ("kamus") per field, shared with the Python version.
+const KAMUS_JSON: &str = include_str!("../../src/notetaker/static/kamus.json");
+const DEFAULT_KAMUS: &[&str] = &["kantor"];
+
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct KamusDomain {
+    pub id: String,
+    pub label: String,
+    pub terms: Vec<String>,
+}
+
+pub fn kamus_domains() -> Vec<KamusDomain> {
+    #[derive(serde::Deserialize)]
+    struct File {
+        domains: Vec<KamusDomain>,
+    }
+    serde_json::from_str::<File>(KAMUS_JSON).map(|f| f.domains).unwrap_or_default()
+}
+
+/// Ids of the dictionaries that are switched on.
+pub fn read_kamus() -> Vec<String> {
+    let known: Vec<String> = kamus_domains().into_iter().map(|d| d.id).collect();
+    let chosen: Vec<String> = match settings().get("kamus") {
+        Some(Value::Array(ids)) => ids.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+        _ => DEFAULT_KAMUS.iter().map(|s| s.to_string()).collect(),
+    };
+    chosen.into_iter().filter(|k| known.contains(k)).collect()
+}
+
+pub fn write_kamus(ids: &[String]) -> Result<()> {
+    let ids: Vec<String> = kamus_domains().into_iter().map(|d| d.id).filter(|k| ids.contains(k)).collect();
+    save_setting("kamus", serde_json::json!(ids))
+}
+
+/// Terms of the chosen dictionaries, taking turns so each field's most-used
+/// terms come first (the speech model only reads the top of the list).
+pub fn kamus_terms(ids: &[String]) -> Vec<String> {
+    let lists: Vec<Vec<String>> = kamus_domains().into_iter().filter(|d| ids.contains(&d.id)).map(|d| d.terms).collect();
+    let longest = lists.iter().map(|l| l.len()).max().unwrap_or(0);
+    let mut out: Vec<String> = vec![];
+    for i in 0..longest {
+        for l in &lists {
+            if let Some(t) = l.get(i) {
+                if !out.contains(t) {
+                    out.push(t.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn settings() -> serde_json::Map<String, Value> {
+    fs::read_to_string(home().join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn save_setting(key: &str, value: Value) -> Result<()> {
+    let mut data = settings();
+    data.insert(key.into(), value);
+    fs::create_dir_all(home())?;
+    fs::write(home().join("settings.json"), Value::Object(data).to_string())?;
+    Ok(())
 }
 
 pub fn read_api_key() -> String {
@@ -126,13 +200,9 @@ pub fn write_api_key(key: &str) -> Result<()> {
 
 /// How minutes are written: "claude_code" (login) or "api_key".
 pub fn read_engine() -> String {
-    if let Ok(text) = fs::read_to_string(home().join("settings.json")) {
-        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            if let Some(e) = v.get("engine").and_then(|e| e.as_str()) {
-                if e == "claude_code" || e == "api_key" {
-                    return e.to_string();
-                }
-            }
+    if let Some(e) = settings().get("engine").and_then(|e| e.as_str()) {
+        if e == "claude_code" || e == "api_key" {
+            return e.to_string();
         }
     }
     if read_api_key().is_empty() { "claude_code".into() } else { "api_key".into() }
@@ -142,8 +212,7 @@ pub fn write_engine(engine: &str) -> Result<()> {
     if engine != "claude_code" && engine != "api_key" {
         return Err(anyhow!("unknown engine"));
     }
-    fs::write(home().join("settings.json"), serde_json::json!({ "engine": engine }).to_string())?;
-    Ok(())
+    save_setting("engine", serde_json::json!(engine))
 }
 
 pub fn now_string() -> String {
@@ -153,6 +222,14 @@ pub fn now_string() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kamus_terms_take_turns() {
+        let domains = kamus_domains();
+        assert!(domains.len() >= 4);
+        let terms = kamus_terms(&["energi".to_string(), "kantor".to_string()]);
+        assert_eq!(&terms[..4], &["PLN", "PIC", "RUPTL", "MoM"]);
+    }
 
     #[test]
     fn ids_and_slugs() {

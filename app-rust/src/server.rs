@@ -59,6 +59,7 @@ pub fn router() -> Router {
         .route("/api/settings/key", put(put_key))
         .route("/api/settings/engine", put(put_engine))
         .route("/api/glossary", get(get_glossary).put(put_glossary))
+        .route("/api/kamus", put(put_kamus))
         .route("/api/clipboard", post(clipboard))
         .layer(DefaultBodyLimit::disable())
 }
@@ -290,14 +291,39 @@ struct Glossary {
     words: Vec<String>,
 }
 
+fn glossary_state() -> Value {
+    let chosen = store::read_kamus();
+    let kamus: Vec<Value> = store::kamus_domains()
+        .into_iter()
+        .map(|d| {
+            json!({"id": d.id, "label": d.label, "count": d.terms.len(),
+                   "sample": d.terms.iter().take(8).collect::<Vec<_>>(), "on": chosen.contains(&d.id)})
+        })
+        .collect();
+    json!({"words": store::read_glossary(), "kamus": kamus})
+}
+
 async fn get_glossary() -> Json<Value> {
-    Json(json!({"words": blocking(store::read_glossary).await}))
+    Json(blocking(glossary_state).await)
 }
 
 async fn put_glossary(Json(body): Json<Glossary>) -> ApiResult<Json<Value>> {
     blocking(move || {
         store::write_glossary(&body.words).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        Ok(Json(json!({"words": store::read_glossary()})))
+        Ok(Json(glossary_state()))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct KamusIn {
+    ids: Vec<String>,
+}
+
+async fn put_kamus(Json(body): Json<KamusIn>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        store::write_kamus(&body.ids).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        Ok(Json(glossary_state()))
     })
     .await
 }

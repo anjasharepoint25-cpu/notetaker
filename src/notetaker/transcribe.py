@@ -96,6 +96,19 @@ def _frame_energy(audio: np.ndarray, sr: int) -> tuple[np.ndarray, int]:
     return energy, frame
 
 
+def normalize(audio: np.ndarray) -> np.ndarray:
+    """Bring a quiet recording (mic far away or turned down) up to a normal
+    level, so speech isn't mistaken for silence and the model needn't guess."""
+    if audio.size == 0:
+        return audio
+    sample = np.abs(audio[:: max(1, audio.size // 200_000)])
+    peak = float(np.quantile(sample, 0.999))  # ignore the loudest clicks
+    gain = min(max(0.7 / peak, 1.0), 30.0) if peak > 1e-4 else 1.0
+    if gain <= 1.05:
+        return audio
+    return np.clip(audio * gain, -1.0, 1.0).astype(np.float32)
+
+
 def split_points(audio: np.ndarray, sr: int = SAMPLE_RATE) -> list[tuple[int, int]]:
     """Return (start, end) sample ranges, one per utterance, cut at pauses."""
     total = len(audio)
@@ -153,12 +166,20 @@ def split_points(audio: np.ndarray, sr: int = SAMPLE_RATE) -> list[tuple[int, in
     return out
 
 
+PROMPT_TERMS_CHARS = 420  # Whisper reads at most ~220 tokens of prompt
+
+
 def build_prompt(glossary: list[str]) -> str:
     # Earlier text is deliberately left out: if it is in the other language,
     # it pushes Whisper to translate.
     parts = [MIXED_LANGUAGE_HINT]
-    if glossary:
-        parts.append("Nama & istilah / Names & terms: " + ", ".join(glossary) + ".")
+    terms: list[str] = []
+    for term in glossary:  # the first terms matter most: own terms, then dictionaries
+        if len(", ".join(terms + [term])) > PROMPT_TERMS_CHARS:
+            break
+        terms.append(term)
+    if terms:
+        parts.append("Nama & istilah / Names & terms: " + ", ".join(terms) + ".")
     return " ".join(parts)
 
 
@@ -215,9 +236,14 @@ def split_sentences(seg: Segment) -> list[Segment]:
     return out
 
 
+SOUND_LABEL = re.compile(r"^\s*[*\[(♪].*[*\])♪]\s*$")  # *chewing*, [music], (laughs)
+
+
 def is_hallucination(text: str) -> bool:
     low = _words(text)
-    return not low or any(phrase in low for phrase in HALLUCINATIONS)
+    if not low or SOUND_LABEL.match(text):
+        return True
+    return any(phrase in low for phrase in HALLUCINATIONS)
 
 
 class _Engine:
@@ -355,7 +381,7 @@ def transcribe(
     3. Write down runs of same-language utterances together, 30 s at a time,
        with the language fixed so nothing gets translated.
     """
-    audio = load_audio(path)
+    audio = normalize(load_audio(path))
     ranges = [
         (s, e)
         for s, e in split_points(audio)

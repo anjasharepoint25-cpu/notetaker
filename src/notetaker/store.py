@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from importlib.resources import files
 import os
 import re
 from datetime import datetime
@@ -101,22 +102,70 @@ def write_api_key(key: str) -> None:
     path.chmod(0o600)  # readable only by this Mac user
 
 
-def read_engine() -> str:
-    """How minutes are written: 'claude_code' (login) or 'api_key'."""
+def _settings() -> dict[str, Any]:
     path = home() / "settings.json"
     if path.exists():
         try:
-            engine = json.loads(path.read_text(encoding="utf-8")).get("engine")
-            if engine in ("claude_code", "api_key"):
-                return str(engine)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
         except json.JSONDecodeError:
             pass
+    return {}
+
+
+def _save_setting(key: str, value: Any) -> None:
+    data = _settings()
+    data[key] = value
+    (home() / "settings.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def read_engine() -> str:
+    """How minutes are written: 'claude_code' (login) or 'api_key'."""
+    engine = _settings().get("engine")
+    if engine in ("claude_code", "api_key"):
+        return str(engine)
     return "api_key" if read_api_key() else "claude_code"
 
 
 def write_engine(engine: str) -> None:
     if engine not in ("claude_code", "api_key"):
         raise ValueError(engine)
-    (home() / "settings.json").write_text(
-        json.dumps({"engine": engine}), encoding="utf-8"
-    )
+    _save_setting("engine", engine)
+
+
+# Built-in dictionaries ("kamus") per field, shared with the Rust version.
+DEFAULT_KAMUS = ["kantor"]
+
+
+def kamus_domains() -> list[dict[str, Any]]:
+    text = files("notetaker").joinpath("static/kamus.json").read_text(encoding="utf-8")
+    return list(json.loads(text)["domains"])
+
+
+def read_kamus() -> list[str]:
+    """Ids of the dictionaries that are switched on."""
+    chosen = _settings().get("kamus", DEFAULT_KAMUS)
+    known = {d["id"] for d in kamus_domains()}
+    return [k for k in chosen if k in known] if isinstance(chosen, list) else []
+
+
+def write_kamus(ids: list[str]) -> None:
+    known = [d["id"] for d in kamus_domains()]
+    _save_setting("kamus", [k for k in known if k in ids])
+
+
+def kamus_terms(ids: list[str]) -> list[str]:
+    """Terms of the chosen dictionaries, taking turns so each field's most-used
+    terms come first (the speech model only reads the top of the list)."""
+    lists = [d["terms"] for d in kamus_domains() if d["id"] in ids]
+    out: list[str] = []
+    for i in range(max((len(t) for t in lists), default=0)):
+        out += [t[i] for t in lists if i < len(t)]
+    return list(dict.fromkeys(out))
+
+
+def combined_glossary(meta: dict[str, Any]) -> list[str]:
+    """The meeting's own terms, then the current Names & Terms, then the chosen
+    dictionaries; your own terms always come first."""
+    words = (meta.get("glossary") or []) + read_glossary() + kamus_terms(read_kamus())
+    return list(dict.fromkeys(w for w in words if w.strip()))
