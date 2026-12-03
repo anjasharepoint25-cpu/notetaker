@@ -38,24 +38,26 @@ Meetings are saved in `~/Notetaker/meetings/`.
 Notetaker also runs on Windows 10 and 11 (64-bit).
 
 1. **Download the installer.** Open the
+   [latest release](https://github.com/anjasharepoint25-cpu/notetaker/releases/latest)
+   and click `Notetaker_x.y.z_x64-setup.exe` under **Assets**. No GitHub account
+   needed.
+
+   Newer test builds: signed in to GitHub, open the
    [Windows app builds](https://github.com/anjasharepoint25-cpu/notetaker/actions/workflows/windows.yml),
-   click the newest run with a green tick, scroll down to **Artifacts** and click
-   **Notetaker-Windows-installer**. You need to be signed in to GitHub for this.
-   You get a `.zip` file.
-2. **Unzip it.** Right-click the zip → **Extract All**. Inside is
-   `Notetaker_x.y.z_x64-setup.exe`.
-3. **Run the installer.** Double-click the `.exe`. If Windows shows
+   click the newest green run → **Artifacts** → **Notetaker-Windows-installer**,
+   and unzip it.
+2. **Run the installer.** Double-click the `.exe`. If Windows shows
    **"Windows protected your PC"**, click **More info** → **Run anyway** (the app
    isn't signed with a paid certificate yet). Click through the setup.
-4. **Open Notetaker** from the Start menu.
-5. **Wait for the first-time download.** The first time it opens, Notetaker
+3. **Open Notetaker** from the Start menu.
+4. **Wait for the first-time download.** The first time it opens, Notetaker
    downloads its speech-to-text model (about 870 MB). Keep the internet on until it
    finishes. After that it works offline.
-6. **Choose how the minutes are written** under **Settings**:
+5. **Choose how the minutes are written** under **Settings**:
    - **Claude Code**: if Claude Code is installed and signed in on this PC, no key
      is needed.
    - **API key**: otherwise, paste your Anthropic API key.
-7. **Allow the microphone** the first time you record: if Windows asks, click
+6. **Allow the microphone** the first time you record: if Windows asks, click
    **Yes**. If nothing is recorded, open **Settings → Privacy & security →
    Microphone** and turn on **Let desktop apps access your microphone**.
 
