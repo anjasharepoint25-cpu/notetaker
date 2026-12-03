@@ -16,3 +16,6 @@ dist/
 reports/
 data/
 bin/
+.mypy_cache/
+.ruff_cache/
+.claude/
