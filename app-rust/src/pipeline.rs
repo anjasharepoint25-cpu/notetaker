@@ -74,6 +74,45 @@ pub fn save_transcript(id: &str, segments: &[Segment]) -> Result<()> {
     Ok(())
 }
 
+/// Whisper on this computer, Gemini, or Deepgram, as chosen in Settings. When
+/// Gemini fails (e.g. its free limit is reached) and a Deepgram key is saved,
+/// Deepgram takes over.
+fn speech_to_text(
+    id: &str,
+    path: &std::path::Path,
+    glossary: &[String],
+    progress: transcribe::Progress,
+) -> Result<Vec<Segment>, MinutesError> {
+    let deepgram = |progress: transcribe::Progress| {
+        set(id, &[("transcribed_with", json!("deepgram"))]);
+        crate::deepgram::transcribe(path, &store::read_deepgram_key(), glossary, progress)
+            .map_err(|e| MinutesError(e.to_string()))
+    };
+    match store::read_transcriber().as_str() {
+        "deepgram" => deepgram(progress),
+        "gemini" => match crate::gemini::transcribe(path, &store::read_gemini_key(), progress) {
+            Ok(segs) => {
+                set(id, &[("transcribed_with", json!("gemini"))]);
+                Ok(segs)
+            }
+            Err(e) if !store::read_deepgram_key().is_empty() => {
+                crate::store::log(&format!("{id}: Gemini failed, using Deepgram: {e}"));
+                set(id, &[
+                    ("gemini_problem", json!(e.to_string())),
+                    ("message", json!("Gemini didn't work, so Deepgram takes over…")),
+                ]);
+                deepgram(progress)
+            }
+            Err(e) => Err(MinutesError(e.to_string())),
+        },
+        _ => {
+            set(id, &[("transcribed_with", json!("local"))]);
+            transcribe::transcribe(path, glossary, progress)
+                .map_err(|e| MinutesError(format!("The recording could not be transcribed: {e}")))
+        }
+    }
+}
+
 fn process(id: &str, tracks: Vec<Track>, language: &str) {
     let result: Result<(), MinutesError> = (|| {
         set(id, &[("status", json!("waiting")), ("message", json!("Waiting for another meeting to finish…"))]);
@@ -95,8 +134,7 @@ fn process(id: &str, tracks: Vec<Track>, language: &str) {
                     let overall = (n as f32 + fraction) / n_tracks as f32;
                     set(id, &[("progress", json!((overall as f64 * 1000.0).round() / 1000.0)), ("message", json!(message))]);
                 };
-                let mut segs = transcribe::transcribe(path, &glossary, &progress)
-                    .map_err(|e| MinutesError(format!("The recording could not be transcribed: {e}")))?;
+                let mut segs = speech_to_text(id, path, &glossary, &progress)?;
                 for s in &mut segs {
                     s.source = label.clone();
                 }

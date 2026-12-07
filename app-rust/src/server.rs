@@ -59,6 +59,9 @@ pub fn router() -> Router {
         .route("/api/settings", get(get_settings))
         .route("/api/settings/key", put(put_key))
         .route("/api/settings/engine", put(put_engine))
+        .route("/api/settings/transcriber", put(put_transcriber))
+        .route("/api/settings/gemini-key", put(put_gemini_key))
+        .route("/api/settings/deepgram-key", put(put_deepgram_key))
         .route("/api/glossary", get(get_glossary).put(put_glossary))
         .route("/api/kamus", put(put_kamus))
         .route("/api/search", get(search))
@@ -255,7 +258,12 @@ fn settings() -> Value {
     let has_key = !store::read_api_key().is_empty();
     let has_cc = minutes::find_claude().is_some();
     let ready = if engine == "claude_code" { has_cc } else { has_key };
-    json!({"engine": engine, "has_key": has_key, "has_claude_code": has_cc, "ready": ready})
+    json!({
+        "engine": engine, "has_key": has_key, "has_claude_code": has_cc, "ready": ready,
+        "transcriber": store::read_transcriber(),
+        "has_gemini_key": !store::read_gemini_key().is_empty(),
+        "has_deepgram_key": !store::read_deepgram_key().is_empty(),
+    })
 }
 
 async fn get_settings() -> Json<Value> {
@@ -290,6 +298,45 @@ async fn put_engine(Json(body): Json<EngineIn>) -> ApiResult<Json<Value>> {
     }
     blocking(move || {
         let _ = store::write_engine(&body.engine);
+        Ok(Json(settings()))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct TranscriberIn {
+    transcriber: String,
+}
+
+async fn put_transcriber(Json(body): Json<TranscriberIn>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        store::write_transcriber(&body.transcriber).map_err(|e| err(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+        Ok(Json(settings()))
+    })
+    .await
+}
+
+async fn put_gemini_key(Json(body): Json<KeyIn>) -> ApiResult<Json<Value>> {
+    if body.key.trim().is_empty() {
+        return Err(err(StatusCode::BAD_REQUEST, "Please paste a key"));
+    }
+    blocking(move || {
+        store::write_gemini_key(&body.key).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let _ = store::write_transcriber("gemini");
+        Ok(Json(settings()))
+    })
+    .await
+}
+
+async fn put_deepgram_key(Json(body): Json<KeyIn>) -> ApiResult<Json<Value>> {
+    if body.key.trim().is_empty() {
+        return Err(err(StatusCode::BAD_REQUEST, "Please paste a key"));
+    }
+    blocking(move || {
+        store::write_deepgram_key(&body.key).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if store::read_transcriber() == "local" {
+            let _ = store::write_transcriber("deepgram");
+        }
         Ok(Json(settings()))
     })
     .await

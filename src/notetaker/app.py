@@ -279,8 +279,9 @@ class Settings(BaseModel):
     has_key: bool
     has_claude_code: bool
     ready: bool
-    transcriber: Literal["local", "gemini"] = "local"
+    transcriber: Literal["local", "gemini", "deepgram"] = "local"
     has_gemini_key: bool = False
+    has_deepgram_key: bool = False
 
 
 class KeyIn(BaseModel):
@@ -292,7 +293,7 @@ class EngineIn(BaseModel):
 
 
 class TranscriberIn(BaseModel):
-    transcriber: Literal["local", "gemini"]
+    transcriber: Literal["local", "gemini", "deepgram"]
 
 
 @app.get("/api/settings")
@@ -308,6 +309,7 @@ def get_settings() -> Settings:
         ready=ready,
         transcriber=store.read_transcriber(),  # type: ignore[arg-type]
         has_gemini_key=bool(store.read_gemini_key()),
+        has_deepgram_key=bool(store.read_deepgram_key()),
     )
 
 
@@ -338,6 +340,16 @@ def put_gemini_key(body: KeyIn) -> Settings:
         raise HTTPException(400, "Please paste a key")
     store.write_gemini_key(body.key)
     store.write_transcriber("gemini")
+    return get_settings()
+
+
+@app.put("/api/settings/deepgram-key")
+def put_deepgram_key(body: KeyIn) -> Settings:
+    if not body.key.strip():
+        raise HTTPException(400, "Please paste a key")
+    store.write_deepgram_key(body.key)
+    if store.read_transcriber() == "local":
+        store.write_transcriber("deepgram")
     return get_settings()
 
 

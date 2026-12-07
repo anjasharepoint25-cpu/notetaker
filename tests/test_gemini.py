@@ -80,7 +80,7 @@ def test_transcribe_gemini_uploads_each_piece(
     audio = np.concatenate([tone, np.zeros(sr, np.float32), tone])
     monkeypatch.setattr(gemini, "load_audio", lambda path: audio)
     monkeypatch.setattr(gemini, "PIECE_SECONDS", 3.5)  # force two pieces
-    monkeypatch.setattr(gemini, "_write_flac", lambda a, p: p.write_bytes(b"fLaC"))
+    monkeypatch.setattr(gemini, "write_flac", lambda a, p: p.write_bytes(b"fLaC"))
 
     calls: list[str] = []
     deleted: list[str] = []

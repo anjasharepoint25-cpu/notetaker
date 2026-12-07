@@ -13,8 +13,10 @@ from .claude_code import generate_minutes_via_claude_code
 from .export import to_docx, to_pdf
 from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
 from . import speakers
+from .deepgram import DeepgramError, transcribe_deepgram
 from .gemini import GeminiError, transcribe_gemini
 from .transcribe import (
+    ProgressFn,
     Segment,
     load_audio,
     merge_tracks,
@@ -79,6 +81,35 @@ def write_minutes(meeting_id: str, language: Language) -> None:
 Track = tuple[Path, str]  # (audio file, source label such as "Room" or "")
 
 
+def speech_to_text(
+    meeting_id: str, path: str, glossary: list[str], progress: ProgressFn
+) -> list[Segment]:
+    """Whisper on this computer, Gemini, or Deepgram, as chosen in Settings.
+    When Gemini fails (e.g. its free limit is reached) and a Deepgram key is
+    saved, Deepgram takes over."""
+    choice = store.read_transcriber()
+    if choice == "deepgram":
+        store.update_meta(meeting_id, transcribed_with="deepgram")
+        return transcribe_deepgram(path, store.read_deepgram_key(), glossary, progress)
+    if choice == "gemini":
+        try:
+            segs = transcribe_gemini(path, store.read_gemini_key(), progress=progress)
+            store.update_meta(meeting_id, transcribed_with="gemini")
+            return segs
+        except GeminiError as exc:
+            if not store.read_deepgram_key():
+                raise
+            store.update_meta(
+                meeting_id,
+                gemini_problem=str(exc),
+                message="Gemini didn't work, so Deepgram takes over…",
+            )
+        store.update_meta(meeting_id, transcribed_with="deepgram")
+        return transcribe_deepgram(path, store.read_deepgram_key(), glossary, progress)
+    store.update_meta(meeting_id, transcribed_with="local")
+    return transcribe(path, glossary, progress=progress)
+
+
 def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
     folder = store.meeting_dir(meeting_id)
     meta = store.read_meta(meeting_id)
@@ -108,14 +139,9 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
                         meeting_id, progress=round(overall, 3), message=message
                     )
 
-                if store.read_transcriber() == "gemini":
-                    segs = transcribe_gemini(
-                        str(path), store.read_gemini_key(), progress=progress
-                    )
-                else:
-                    segs = transcribe(
-                        str(path), store.combined_glossary(meta), progress=progress
-                    )
+                segs = speech_to_text(
+                    meeting_id, str(path), store.combined_glossary(meta), progress
+                )
                 for seg in segs:
                     seg.source = label
                 per_track[label] = segs
@@ -142,7 +168,7 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
             )
             return
         write_minutes(meeting_id, language)
-    except (MinutesError, GeminiError) as exc:
+    except (MinutesError, GeminiError, DeepgramError) as exc:
         store.update_meta(meeting_id, status="error", error=str(exc))
     except Exception as exc:  # show any failure on screen instead of hanging
         (folder / "error.log").write_text(traceback.format_exc(), encoding="utf-8")

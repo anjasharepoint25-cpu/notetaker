@@ -363,14 +363,21 @@
   </div>
   <div class="label">Speech to text</div>
   <label class="choice"><input type="radio" name="transcriber" value="local" onchange="setTranscriber(this.value)">
-    <span><strong>On this Mac</strong><span class="hint">Private: the recording never leaves this computer.</span></span></label>
+    <span><strong>On this computer</strong><span class="hint">Private: the recording never leaves this computer.</span></span></label>
   <label class="choice"><input type="radio" name="transcriber" value="gemini" onchange="setTranscriber(this.value)">
     <span><strong>Google Gemini</strong><span class="hint" id="geminiState"></span></span></label>
   <div id="geminiBox">
     <div class="key-box"><input type="password" id="geminiText" placeholder="Paste your Gemini key (AIza…)" autocomplete="off">
-      <button class="btn primary" onclick="saveGeminiKey()">Save</button></div>
-    <p class="hint" style="margin-left:30px">Get one at aistudio.google.com → Get API key. It's saved only on this computer.
-      The recording is sent to Google to be transcribed.</p>
+      <button class="btn primary" onclick="saveCloudKey('gemini')">Save</button></div>
+    <p class="hint" style="margin-left:30px">Get one at aistudio.google.com → Get API key. It's saved only on this computer.</p>
+  </div>
+  <label class="choice"><input type="radio" name="transcriber" value="deepgram" onchange="setTranscriber(this.value)">
+    <span><strong>Deepgram</strong><span class="hint" id="deepgramState"></span></span></label>
+  <div id="deepgramBox">
+    <div class="key-box"><input type="password" id="deepgramText" placeholder="Paste your Deepgram key" autocomplete="off">
+      <button class="btn primary" onclick="saveCloudKey('deepgram')">Save</button></div>
+    <p class="hint" style="margin-left:30px">Get one at console.deepgram.com → API Keys (new accounts get free credit).
+      With Gemini chosen, Deepgram takes over when Gemini fails or its free limit is reached.</p>
   </div>
   <div class="label">Recordings</div>
   <div class="keep-row"><span class="grow">Delete the sound recording after the minutes are ready</span>
@@ -924,16 +931,24 @@ function showSettings(st) {
     : 'Claude Code was not found on this computer.';
   document.getElementById('keyState').textContent = st.has_key ? 'A key is saved.' : 'No key saved yet.';
   document.getElementById('keyBox').style.display = st.engine === 'api_key' ? '' : 'none';
-  document.querySelectorAll('input[name=transcriber]').forEach(r => r.checked = r.value === st.transcriber);
+  const cloud = 'transcriber' in st;  // older app builds don't have the cloud options
+  document.querySelectorAll('input[name=transcriber]').forEach(r => {
+    r.checked = r.value === (st.transcriber || 'local');
+    if (r.value !== 'local') r.closest('label').style.display = cloud ? '' : 'none';
+  });
   document.getElementById('geminiState').textContent = 'Faster and usually more accurate. The recording is sent to Google. '
     + (st.has_gemini_key ? 'A key is saved.' : 'No key saved yet.');
+  document.getElementById('deepgramState').textContent = 'Fast, and a backup for Gemini. The recording is sent to Deepgram. '
+    + (st.has_deepgram_key ? 'A key is saved.' : 'No key saved yet.');
   document.getElementById('geminiBox').style.display = st.transcriber === 'gemini' ? '' : 'none';
+  document.getElementById('deepgramBox').style.display = cloud && st.transcriber !== 'local' ? '' : 'none';
 }
 async function setTranscriber(transcriber) { showSettings(await api('/api/settings/transcriber', json('PUT', { transcriber }))); }
-async function saveGeminiKey() {
+async function saveCloudKey(which) {
+  const box = document.getElementById(which + 'Text');
   try {
-    showSettings(await api('/api/settings/gemini-key', json('PUT', { key: document.getElementById('geminiText').value })));
-    document.getElementById('geminiText').value = ''; toast('Gemini key saved');
+    showSettings(await api(`/api/settings/${which}-key`, json('PUT', { key: box.value })));
+    box.value = ''; toast((which === 'gemini' ? 'Gemini' : 'Deepgram') + ' key saved');
   } catch (e) { say(e.message); }
 }
 async function setKeep(days) {
@@ -946,6 +961,7 @@ async function openSettings() {
   document.getElementById('keepDays').value = String((await api('/api/settings/recordings')).days);
   document.getElementById('keyText').value = '';
   document.getElementById('geminiText').value = '';
+  document.getElementById('deepgramText').value = '';
   document.getElementById('settings').showModal();
 }
 async function setEngine(engine) { showSettings(await api('/api/settings/engine', json('PUT', { engine }))); checkReady(); }

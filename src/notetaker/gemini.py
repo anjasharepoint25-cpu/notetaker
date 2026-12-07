@@ -155,7 +155,7 @@ def words_to_segments(words: list[dict[str, Any]], offset: float) -> list[Segmen
     return out
 
 
-def _write_flac(audio: np.ndarray, path: Path) -> None:
+def write_flac(audio: np.ndarray, path: Path) -> None:
     pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
     cmd = [
         "ffmpeg", "-nostdin", "-y", "-loglevel", "error",
@@ -250,7 +250,7 @@ def transcribe_gemini(
                     else "Sending to Gemini…",
                 )
             piece = Path(tmp) / f"piece{i}.flac"
-            _write_flac(audio[s:e], piece)
+            write_flac(audio[s:e], piece)
             try:
                 response = _transcribe_piece(client, piece)
             except GeminiError:

@@ -31,15 +31,23 @@ Speech-to-text runs on your Mac (Apple Silicon), so the recording stays on the
 computer. Only the transcript text is sent to Claude to write the minutes.
 Meetings are saved in `~/Notetaker/meetings/`.
 
-**Faster, more accurate speech-to-text (optional, Mac version):** under
-**Settings → Speech to text**, choose **Google Gemini** and paste a Gemini key
-(from [aistudio.google.com](https://aistudio.google.com) → Get API key). The
-recording is then sent to Google to be transcribed, in pieces of up to 25
-minutes; telling voices apart still happens on your Mac. Names & terms are not
-sent to Gemini (it can't use them together with timings), but Claude still uses
-them when writing the minutes. Switch back to **On this Mac** for meetings that
-must stay private. After updating Notetaker, start it once with
-`Start Notetaker.command` so it installs the Gemini library.
+**Faster, more accurate speech-to-text (optional, Mac and Windows):** under
+**Settings → Speech to text**, choose:
+
+- **Google Gemini**: paste a Gemini key (from
+  [aistudio.google.com](https://aistudio.google.com) → Get API key; a free key
+  works, within Google's free limits).
+- **Deepgram**: paste a Deepgram key (from
+  [console.deepgram.com](https://console.deepgram.com) → API Keys; new accounts
+  get free credit). With Gemini chosen and a Deepgram key saved, Deepgram takes
+  over by itself when Gemini fails or its free limit is reached.
+
+The recording is then sent to Google or Deepgram, in pieces of up to 25
+minutes; telling voices apart still happens on your computer. Names & terms go
+to Deepgram as key terms; Gemini can't use them together with timings, but
+Claude still uses them when writing the minutes. Choose **On this computer**
+for meetings that must stay private. On the Mac, after updating Notetaker,
+start it once with `Start Notetaker.command` so it installs the new parts.
 
 ### Install on Windows
 
