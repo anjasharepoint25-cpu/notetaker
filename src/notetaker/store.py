@@ -167,6 +167,40 @@ def write_engine(engine: str) -> None:
     _save_setting("engine", engine)
 
 
+def _gemini_key_path() -> Path:
+    return home() / "gemini_key.txt"
+
+
+def read_gemini_key() -> str:
+    """The Google Gemini key saved in the app, if any (the environment wins)."""
+    env = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env:
+        return env
+    path = _gemini_key_path()
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def write_gemini_key(key: str) -> None:
+    path = _gemini_key_path()
+    path.write_text(key.strip() + "\n", encoding="utf-8")
+    path.chmod(0o600)  # readable only by this Mac user
+
+
+TRANSCRIBERS = ("local", "gemini")
+
+
+def read_transcriber() -> str:
+    """Where speech becomes text: 'local' (Whisper on this Mac) or 'gemini'."""
+    value = _settings().get("transcriber")
+    return str(value) if value in TRANSCRIBERS else "local"
+
+
+def write_transcriber(value: str) -> None:
+    if value not in TRANSCRIBERS:
+        raise ValueError(value)
+    _save_setting("transcriber", value)
+
+
 # Built-in dictionaries ("kamus") per field, shared with the Rust version.
 DEFAULT_KAMUS = ["kantor"]
 
