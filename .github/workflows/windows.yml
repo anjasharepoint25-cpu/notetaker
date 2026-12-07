@@ -30,6 +30,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app-rust
+          # Part of the cache name: change it whenever the env above changes.
+          # whisper-rs-sys doesn't rebuild whisper.cpp when SOURCE_DATE_EPOCH
+          # changes, so an old cache would keep the old CPU-specific build.
+          key: generic-cpu-1
 
       - name: Install the Tauri build tool
         run: cargo install tauri-cli --version "^2" --locked
