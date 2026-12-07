@@ -13,6 +13,7 @@ from .claude_code import generate_minutes_via_claude_code
 from .export import to_docx, to_pdf
 from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
 from . import speakers
+from .gemini import GeminiError, transcribe_gemini
 from .transcribe import (
     Segment,
     load_audio,
@@ -107,9 +108,14 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
                         meeting_id, progress=round(overall, 3), message=message
                     )
 
-                segs = transcribe(
-                    str(path), store.combined_glossary(meta), progress=progress
-                )
+                if store.read_transcriber() == "gemini":
+                    segs = transcribe_gemini(
+                        str(path), store.read_gemini_key(), progress=progress
+                    )
+                else:
+                    segs = transcribe(
+                        str(path), store.combined_glossary(meta), progress=progress
+                    )
                 for seg in segs:
                     seg.source = label
                 per_track[label] = segs
@@ -136,7 +142,7 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
             )
             return
         write_minutes(meeting_id, language)
-    except MinutesError as exc:
+    except (MinutesError, GeminiError) as exc:
         store.update_meta(meeting_id, status="error", error=str(exc))
     except Exception as exc:  # show any failure on screen instead of hanging
         (folder / "error.log").write_text(traceback.format_exc(), encoding="utf-8")

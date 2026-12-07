@@ -118,9 +118,11 @@ def to_pdf(markdown: str, path: Path) -> None:
         pdf.add_font("Body", "B", str(_first(MAC_BOLD_FONTS) or regular))
         pdf.add_font("Body", "I", str(_first(MAC_ITALIC_FONTS) or regular))
         family = "Body"
+        bullet = "\u2022"
     else:  # built-in font only supports basic Latin characters
         family = "Helvetica"
         markdown = markdown.encode("latin-1", "replace").decode("latin-1")
+        bullet = "-"  # "\u2022" is not in latin-1
 
     def write_runs(text: str, size: int) -> None:
         for style, run_text in inline_runs(text):
@@ -158,7 +160,7 @@ def to_pdf(markdown: str, path: Path) -> None:
         elif kind == "bullet":
             pdf.set_font(family, "", 11)
             pdf.set_x(pdf.l_margin + 2)
-            pdf.write(6, "•")
+            pdf.write(6, bullet)
             margin = pdf.l_margin
             pdf.set_left_margin(margin + 7)  # wrapped lines line up under the text
             pdf.set_x(margin + 7)

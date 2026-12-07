@@ -279,6 +279,8 @@ class Settings(BaseModel):
     has_key: bool
     has_claude_code: bool
     ready: bool
+    transcriber: Literal["local", "gemini"] = "local"
+    has_gemini_key: bool = False
 
 
 class KeyIn(BaseModel):
@@ -287,6 +289,10 @@ class KeyIn(BaseModel):
 
 class EngineIn(BaseModel):
     engine: Literal["claude_code", "api_key"]
+
+
+class TranscriberIn(BaseModel):
+    transcriber: Literal["local", "gemini"]
 
 
 @app.get("/api/settings")
@@ -300,6 +306,8 @@ def get_settings() -> Settings:
         has_key=has_key,
         has_claude_code=has_cc,
         ready=ready,
+        transcriber=store.read_transcriber(),  # type: ignore[arg-type]
+        has_gemini_key=bool(store.read_gemini_key()),
     )
 
 
@@ -315,6 +323,21 @@ def put_key(body: KeyIn) -> Settings:
 @app.put("/api/settings/engine")
 def put_engine(body: EngineIn) -> Settings:
     store.write_engine(body.engine)
+    return get_settings()
+
+
+@app.put("/api/settings/transcriber")
+def put_transcriber(body: TranscriberIn) -> Settings:
+    store.write_transcriber(body.transcriber)
+    return get_settings()
+
+
+@app.put("/api/settings/gemini-key")
+def put_gemini_key(body: KeyIn) -> Settings:
+    if not body.key.strip():
+        raise HTTPException(400, "Please paste a key")
+    store.write_gemini_key(body.key)
+    store.write_transcriber("gemini")
     return get_settings()
 
 

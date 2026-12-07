@@ -361,6 +361,17 @@
       <button class="btn primary" onclick="saveKey()">Save</button></div>
     <p class="hint" style="margin-left:30px">Get one at console.anthropic.com → API Keys. It's saved only on this computer.</p>
   </div>
+  <div class="label">Speech to text</div>
+  <label class="choice"><input type="radio" name="transcriber" value="local" onchange="setTranscriber(this.value)">
+    <span><strong>On this Mac</strong><span class="hint">Private: the recording never leaves this computer.</span></span></label>
+  <label class="choice"><input type="radio" name="transcriber" value="gemini" onchange="setTranscriber(this.value)">
+    <span><strong>Google Gemini</strong><span class="hint" id="geminiState"></span></span></label>
+  <div id="geminiBox">
+    <div class="key-box"><input type="password" id="geminiText" placeholder="Paste your Gemini key (AIza…)" autocomplete="off">
+      <button class="btn primary" onclick="saveGeminiKey()">Save</button></div>
+    <p class="hint" style="margin-left:30px">Get one at aistudio.google.com → Get API key. It's saved only on this computer.
+      The recording is sent to Google to be transcribed.</p>
+  </div>
   <div class="label">Recordings</div>
   <div class="keep-row"><span class="grow">Delete the sound recording after the minutes are ready</span>
     <select id="keepDays" onchange="setKeep(this.value)">
@@ -913,6 +924,17 @@ function showSettings(st) {
     : 'Claude Code was not found on this computer.';
   document.getElementById('keyState').textContent = st.has_key ? 'A key is saved.' : 'No key saved yet.';
   document.getElementById('keyBox').style.display = st.engine === 'api_key' ? '' : 'none';
+  document.querySelectorAll('input[name=transcriber]').forEach(r => r.checked = r.value === st.transcriber);
+  document.getElementById('geminiState').textContent = 'Faster and usually more accurate. The recording is sent to Google. '
+    + (st.has_gemini_key ? 'A key is saved.' : 'No key saved yet.');
+  document.getElementById('geminiBox').style.display = st.transcriber === 'gemini' ? '' : 'none';
+}
+async function setTranscriber(transcriber) { showSettings(await api('/api/settings/transcriber', json('PUT', { transcriber }))); }
+async function saveGeminiKey() {
+  try {
+    showSettings(await api('/api/settings/gemini-key', json('PUT', { key: document.getElementById('geminiText').value })));
+    document.getElementById('geminiText').value = ''; toast('Gemini key saved');
+  } catch (e) { say(e.message); }
 }
 async function setKeep(days) {
   const r = await api('/api/settings/recordings', json('PUT', { days: Number(days) }));
@@ -923,6 +945,7 @@ async function openSettings() {
   showSettings(await api('/api/settings'));
   document.getElementById('keepDays').value = String((await api('/api/settings/recordings')).days);
   document.getElementById('keyText').value = '';
+  document.getElementById('geminiText').value = '';
   document.getElementById('settings').showModal();
 }
 async function setEngine(engine) { showSettings(await api('/api/settings/engine', json('PUT', { engine }))); checkReady(); }

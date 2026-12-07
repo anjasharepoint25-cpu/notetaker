@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Mac: optional speech-to-text with Google Gemini 3.5 Transcribe
+  (Settings → Speech to text). Faster and usually more accurate than Whisper,
+  but the recording is sent to Google. Whisper on the Mac stays the default.
+
+### Fixed
+
+- PDF export failed when the Arial font wasn't found and the minutes had
+  bullet points.
+
 ## [0.2.1] - 2026-12-07
 
 ### Fixed

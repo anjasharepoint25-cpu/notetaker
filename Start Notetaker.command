@@ -5,7 +5,11 @@ if [ ! -x .venv/bin/python ]; then
   echo "First-time setup, this takes a few minutes…"
   command -v uv >/dev/null || { echo "Please install 'uv' first: https://docs.astral.sh/uv/"; read; exit 1; }
   command -v ffmpeg >/dev/null || { echo "Please install ffmpeg first (brew install ffmpeg)"; read; exit 1; }
-  uv venv -q --python 3.13 .venv && uv pip install -q --python .venv/bin/python -e .
+  uv venv -q --python 3.13 .venv && uv pip install -q --python .venv/bin/python -e . && touch .venv/.installed
+fi
+if [ pyproject.toml -nt .venv/.installed ]; then
+  echo "Updating Notetaker's parts…"
+  uv pip install -q --python .venv/bin/python -e . && touch .venv/.installed
 fi
 if [ ! -x bin/notetaker-recorder ] || [ recorder/NotetakerRecorder.swift -nt bin/notetaker-recorder ]; then
   echo "Preparing the recorder…"

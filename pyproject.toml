@@ -35,6 +35,7 @@ dependencies = [
   "python-docx>=1.1",
   "fpdf2>=2.7",
   "sherpa-onnx>=1.12",
+  "google-genai>=3.7",
   "mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
