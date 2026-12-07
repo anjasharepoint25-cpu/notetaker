@@ -27,7 +27,7 @@ pub fn save_minutes(id: &str, markdown: &str) -> Result<()> {
     fs::write(folder.join("minutes.md"), markdown)?;
     crate::export::to_docx(markdown, &folder.join("minutes.docx"))?;
     if let Err(e) = crate::export::to_pdf(markdown, &folder.join("minutes.pdf")) {
-        eprintln!("PDF export failed: {e}");
+        crate::store::log(&format!("PDF export failed: {e}"));
     }
     Ok(())
 }
@@ -87,6 +87,7 @@ fn process(id: &str, tracks: Vec<Track>, language: &str) {
         let mut per_track: BTreeMap<String, Vec<Segment>> = BTreeMap::new();
         {
             let _one_at_a_time = TRANSCRIBING.lock().unwrap_or_else(|e| e.into_inner());
+            crate::store::log(&format!("{id}: transcribing"));
             set(id, &[("status", json!("transcribing")), ("progress", json!(0.0)), ("message", json!("Preparing the audio…"))]);
             let n_tracks = tracks.len();
             for (n, (path, label)) in tracks.iter().enumerate() {
@@ -128,6 +129,7 @@ fn process(id: &str, tracks: Vec<Track>, language: &str) {
         write_minutes(id, language)
     })();
     if let Err(e) = result {
+        crate::store::log(&format!("{id}: failed: {}", e.0));
         set(id, &[("status", json!("error")), ("error", json!(e.0))]);
     }
 }
@@ -179,6 +181,7 @@ pub fn regenerate(id: &str, language: &str) {
     let (id, language) = (id.to_string(), language.to_string());
     std::thread::spawn(move || {
         if let Err(e) = write_minutes(&id, &language) {
+            crate::store::log(&format!("{id}: minutes failed: {}", e.0));
             set(&id, &[("status", json!("error")), ("error", json!(e.0))]);
         }
     });

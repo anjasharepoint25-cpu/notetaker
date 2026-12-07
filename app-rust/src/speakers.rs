@@ -161,7 +161,7 @@ pub fn label_track(audio: &[f32], segments: &mut [Segment], first: usize) -> usi
     match find_turns(audio) {
         Ok(turns) => assign(segments, &turns, first),
         Err(e) => {
-            eprintln!("Speakers could not be told apart: {e}");
+            crate::store::log(&format!("Speakers could not be told apart: {e}"));
             0
         }
     }
