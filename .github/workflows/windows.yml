@@ -15,6 +15,13 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # Build the speech engine (whisper.cpp) for any x86-64 PC with AVX2, not for
+      # this build machine's CPU. Without it, a runner with AVX-512 makes an app
+      # that closes itself (0xc000001d, illegal instruction) when it starts
+      # transcribing on laptops without AVX-512. whisper.cpp switches its
+      # "optimize for this machine" default off when this variable is set.
+      SOURCE_DATE_EPOCH: "1700000000"
     steps:
       - uses: actions/checkout@v4
 

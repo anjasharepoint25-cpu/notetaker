@@ -1,7 +1,7 @@
 // No console window on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use notetaker::{recorder, server};
+use notetaker::{recorder, server, store};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::webview::DownloadEvent;
@@ -27,9 +27,15 @@ fn free_download_path(name: &str) -> PathBuf {
 }
 
 fn main() {
+    store::log(&format!("Notetaker {} started", env!("CARGO_PKG_VERSION")));
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        store::log(&format!("crash: {info}"));
+        default_hook(info);
+    }));
     if let Err(e) = server::spawn() {
         // most likely Notetaker is already open; the window still works with it
-        eprintln!("server: {e}");
+        store::log(&format!("server: {e}"));
     }
     let platform = if cfg!(target_os = "macos") { "mac" } else if cfg!(windows) { "win" } else { "linux" };
     let last_download: &'static Mutex<Option<PathBuf>> = Box::leak(Box::new(Mutex::new(None)));

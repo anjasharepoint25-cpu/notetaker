@@ -18,6 +18,22 @@ pub fn home() -> PathBuf {
     root
 }
 
+/// Append one line to ~/Notetaker/notetaker.log. The Windows app has no console,
+/// so without this its error messages are lost. The file is restarted once it
+/// passes 1 MB (the previous one is kept as notetaker.old.log).
+pub fn log(msg: &str) {
+    use std::io::Write;
+    let path = home().join("notetaker.log");
+    if fs::metadata(&path).map(|m| m.len() > 1_000_000).unwrap_or(false) {
+        let _ = fs::rename(&path, home().join("notetaker.old.log"));
+    }
+    let line = format!("[{}] {msg}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all(line.as_bytes());
+    }
+    eprint!("{line}");
+}
+
 pub fn slugify(text: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"[^a-z0-9]+").unwrap());
