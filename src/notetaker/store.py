@@ -186,11 +186,30 @@ def write_gemini_key(key: str) -> None:
     path.chmod(0o600)  # readable only by this Mac user
 
 
-TRANSCRIBERS = ("local", "gemini")
+def _deepgram_key_path() -> Path:
+    return home() / "deepgram_key.txt"
+
+
+def read_deepgram_key() -> str:
+    """The Deepgram key saved in the app, if any (the environment wins)."""
+    env = os.environ.get("DEEPGRAM_API_KEY", "").strip()
+    if env:
+        return env
+    path = _deepgram_key_path()
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def write_deepgram_key(key: str) -> None:
+    path = _deepgram_key_path()
+    path.write_text(key.strip() + "\n", encoding="utf-8")
+    path.chmod(0o600)  # readable only by this Mac user
+
+
+TRANSCRIBERS = ("local", "gemini", "deepgram")
 
 
 def read_transcriber() -> str:
-    """Where speech becomes text: 'local' (Whisper on this Mac) or 'gemini'."""
+    """Where speech becomes text: 'local' (Whisper), 'gemini' or 'deepgram'."""
     value = _settings().get("transcriber")
     return str(value) if value in TRANSCRIBERS else "local"
 

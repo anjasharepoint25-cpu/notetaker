@@ -2,13 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-07
 
 ### Added
 
-- Mac: optional speech-to-text with Google Gemini 3.5 Transcribe
-  (Settings → Speech to text). Faster and usually more accurate than Whisper,
-  but the recording is sent to Google. Whisper on the Mac stays the default.
+- Mac and Windows: optional speech-to-text in the cloud (Settings → Speech to
+  text), faster and usually more accurate than Whisper on the computer:
+  - **Google Gemini 3.5 Transcribe** (works with a free Gemini key).
+  - **Deepgram Nova-3**, which also takes over automatically when Gemini fails
+    or its free limit is reached (if a Deepgram key is saved). Names & terms
+    are sent to Deepgram as key terms.
+  - Long meetings are sent in pieces of up to 25 minutes. Telling voices apart
+    still happens on the computer. Whisper on the computer stays the default.
+- Mac: `Start Notetaker.command` installs new Python parts after an update.
 
 ### Fixed
 

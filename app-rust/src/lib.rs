@@ -1,5 +1,7 @@
 pub mod audio;
+pub mod deepgram;
 pub mod export;
+pub mod gemini;
 pub mod minutes;
 pub mod pipeline;
 pub mod recorder;
