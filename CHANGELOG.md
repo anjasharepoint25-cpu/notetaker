@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1] - 2026-12-07
+
+### Fixed
+
+- Windows: Notetaker could close itself when it started transcribing, on PCs
+  without AVX-512. The speech engine is now built for any PC with AVX2.
+
+### Added
+
+- Windows: a log file at `Notetaker\notetaker.log` in your user folder, to help
+  find problems.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
