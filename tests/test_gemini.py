@@ -139,3 +139,13 @@ def test_transcriber_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     st = client.put("/api/settings/transcriber", json={"transcriber": "local"}).json()
     assert st["transcriber"] == "local"
     assert client.put("/api/settings/gemini-key", json={"key": " "}).status_code == 400
+
+
+def test_client_uses_v1beta(monkeypatch: pytest.MonkeyPatch) -> None:
+    from google import genai
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(genai, "Client", lambda **kw: seen.update(kw))
+    gemini._client("key")
+    assert seen["api_key"] == "key"
+    assert seen["http_options"]["api_version"] == "v1beta"

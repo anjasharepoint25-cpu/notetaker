@@ -175,7 +175,8 @@ def _client(api_key: str) -> Any:
         raise GeminiError(
             "The Gemini library is missing. Run Start Notetaker again to install it."
         ) from exc
-    return genai.Client(api_key=api_key)
+    # the transcribe model is only on the v1beta endpoints (the SDK uses v1)
+    return genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
 
 
 def _friendly(exc: Exception) -> GeminiError:
