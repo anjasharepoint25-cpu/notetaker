@@ -357,6 +357,7 @@ mod backend {
         let writer: Writer = Arc::new(Mutex::new(Some(hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?)));
         let (w, s) = (writer.clone(), state.clone());
         let full_state = state.clone();
+        let err_state = state.clone();
         let mut written: u64 = 0;
         let mut full = false;
         let on_data = move |data: &[f32]| {
