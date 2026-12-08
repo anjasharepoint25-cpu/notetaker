@@ -360,7 +360,7 @@ mod backend {
         let err_state = state.clone();
         let mut written: u64 = 0;
         let mut full = false;
-        let on_data = move |data: &[f32]| {
+        let mut on_data = move |data: &[f32]| {
             let mono = super::to_mono_i16(data, channels);
             if !full && written + 2 * mono.len() as u64 > super::MAX_WAV_BYTES {
                 full = true;
