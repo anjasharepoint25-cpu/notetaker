@@ -1,0 +1,47 @@
+# Builds the Mac app as a disk image (Notetaker_x.y.z_mac.dmg) on GitHub's own
+# Macs (Apple Silicon). Run it from the Actions tab ("Run workflow") or by
+# pushing. The .dmg appears under the run's "Artifacts".
+name: Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "app-rust/**"
+      - "recorder/**"
+      - "src/notetaker/static/index.html"
+      - ".github/workflows/macos.yml"
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      # Build the speech engine for any Apple Silicon Mac, not only for chips
+      # as new as this build machine's (see windows.yml for the same setting).
+      SOURCE_DATE_EPOCH: "1700000000"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app-rust
+          key: generic-cpu-1
+
+      - name: Build Notetaker.app
+        run: APP_NAME=Notetaker ./app-rust/make_mac_app.sh "$RUNNER_TEMP/dmg"
+
+      - name: Make the disk image
+        run: |
+          VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' app-rust/tauri.conf.json | head -1)"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          mkdir -p out
+          hdiutil create -volname "Notetaker" -srcfolder "$RUNNER_TEMP/dmg" -ov -format UDZO "out/Notetaker_${VERSION}_mac.dmg"
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Notetaker-Mac-dmg
+          path: out/*.dmg

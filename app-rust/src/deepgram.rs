@@ -1,7 +1,6 @@
 //! Speech-to-text with Deepgram Nova-3 (optional, needs a key): the same steps
 //! as the Python app's deepgram.py. Used when chosen in Settings, or as a backup
-//! when Gemini fails. Pieces of at most 25 minutes, Indonesian and English as
-//! language hints, Names & terms as key terms. Voices are told apart locally.
+//! when Gemini fails. Pieces of at most 25 minutes, Deepgram's Indonesian mode, Names & terms as key terms. Voices are told apart locally.
 
 use crate::audio::SAMPLE_RATE;
 use crate::gemini::{plan_pieces, wav_bytes, words_to_segments, Word, PIECE_SECONDS};
@@ -17,9 +16,10 @@ const MAX_TERMS: usize = 50; // Deepgram advises the 20-50 most important terms
 pub fn query(glossary: &[String]) -> Vec<(String, String)> {
     let mut q: Vec<(String, String)> = [
         ("model", "nova-3"),
-        ("language", "multi"),
-        ("language_hint", "id"),
-        ("language_hint", "en"),
+        // Indonesian, not the mixed-language mode: on real meetings it splits
+        // sentences properly and hears Indonesian better, and still writes the
+        // English words people drop in ("restart", "start server").
+        ("language", "id"),
         ("smart_format", "true"),
         ("punctuate", "true"),
     ]
@@ -166,8 +166,8 @@ mod tests {
     fn query_asks_for_both_languages_and_terms() {
         let q = query(&["RUPTL".into(), " ".into(), "PLTU Batam".into()]);
         let has = |k: &str, v: &str| q.iter().any(|(a, b)| a == k && b == v);
-        assert!(has("model", "nova-3") && has("language", "multi"));
-        assert!(has("language_hint", "id") && has("language_hint", "en"));
+        assert!(has("model", "nova-3") && has("language", "id"));
+        assert!(!q.iter().any(|(k, _)| k == "language_hint"));
         assert!(has("keyterm", "RUPTL") && has("keyterm", "PLTU Batam"));
         assert_eq!(q.iter().filter(|(k, _)| k == "keyterm").count(), 2);
     }

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the Rust version as "Notetaker Rust.app" in ~/Applications (Mac only).
 #   ./app-rust/make_mac_app.sh [destination folder]
+# APP_NAME=Notetaker gives "Notetaker.app" instead (the .dmg uses that).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$HERE")"
@@ -13,7 +14,8 @@ if [ ! -x "$ROOT/bin/notetaker-recorder" ]; then
   swiftc -O "$ROOT/recorder/NotetakerRecorder.swift" -o "$ROOT/bin/notetaker-recorder"
 fi
 
-APP="$DEST/Notetaker Rust.app"
+VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$HERE/tauri.conf.json" | head -1)"
+APP="$DEST/${APP_NAME:-Notetaker Rust}.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$HERE/target/release/notetaker" "$APP/Contents/MacOS/Notetaker"
@@ -30,8 +32,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Notetaker</string>
   <key>CFBundleIconFile</key><string>Notetaker</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key>
