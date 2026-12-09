@@ -2,8 +2,8 @@
 
 Used when chosen under Settings, or as a backup when Gemini fails (for
 example when its free limit is reached). New Deepgram accounts get free
-credit. The recording is sent in pieces of at most 25 minutes, with Indonesian
-and English as language hints; Names & terms go along as key terms. Telling
+credit. The recording is sent in pieces of at most 25 minutes, in Deepgram's
+Indonesian mode (English words in between still come through); Names & terms go along as key terms. Telling
 voices apart still happens on this computer.
 """
 
@@ -34,9 +34,10 @@ class DeepgramError(RuntimeError):
 def query(glossary: list[str]) -> str:
     params: list[tuple[str, str]] = [
         ("model", "nova-3"),
-        ("language", "multi"),
-        ("language_hint", "id"),
-        ("language_hint", "en"),
+        # Indonesian, not the mixed-language mode: on real meetings it splits
+        # sentences properly and hears Indonesian better, and still writes
+        # the English words people drop in ("restart", "start server").
+        ("language", "id"),
         ("smart_format", "true"),
         ("punctuate", "true"),
     ]

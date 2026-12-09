@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Deepgram now uses its Indonesian mode instead of the mixed-language one. On
+  a test meeting it split sentences properly and heard more words right,
+  while English words in between still came through.
+
 ## [0.3.1] - 2026-12-08
 
 ### Fixed

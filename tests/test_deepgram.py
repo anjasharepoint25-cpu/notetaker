@@ -40,8 +40,7 @@ def _response(words: list[tuple[str, float, float]]) -> dict[str, Any]:
 
 def test_query_asks_for_indonesian_and_english_with_terms() -> None:
     q = urllib.parse.parse_qs(deepgram.query(["RUPTL", "PLTU Batam", " "]))
-    assert q["model"] == ["nova-3"] and q["language"] == ["multi"]
-    assert q["language_hint"] == ["id", "en"]
+    assert q["model"] == ["nova-3"] and q["language"] == ["id"]
     assert q["keyterm"] == ["RUPTL", "PLTU Batam"]
 
 
