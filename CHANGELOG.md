@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.1] - 2026-12-08
+
+### Fixed
+
+- Windows: long recordings were cut short (around 1.5 hours with some
+  microphones). The recording was saved in the microphone's own large format,
+  and past 4 GB the WAV file's length wrapped round. Recordings are now saved
+  as mono 16-bit (about 12 hours fit at 48 kHz), with a warning if a
+  recording ever reaches the limit.
+- Windows: recordings that already went past 4 GB are read in full again:
+  upload the meeting's `.wav` file to transcribe all of it.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

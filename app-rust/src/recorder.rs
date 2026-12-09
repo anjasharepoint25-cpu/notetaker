@@ -347,22 +347,38 @@ mod backend {
         -> Result<(cpal::Stream, Writer), String> {
         let config = if loopback { device.default_output_config() } else { device.default_input_config() }
             .map_err(|e| e.to_string())?;
-        let spec = hound::WavSpec {
-            channels: config.channels(),
-            sample_rate: config.sample_rate().0,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
+        // Mono 16-bit at the device's own rate: small enough that the 4 GB a WAV
+        // file can hold lasts about 12 hours at 48 kHz (the device's own
+        // 32-bit multi-channel format filled it in about 1.5 hours).
+        let channels = config.channels().max(1) as usize;
+        let rate = config.sample_rate().0;
+        crate::store::log(&format!("{kind}: {rate} Hz, {channels} channel(s), {:?}", config.sample_format()));
+        let spec = hound::WavSpec { channels: 1, sample_rate: rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let writer: Writer = Arc::new(Mutex::new(Some(hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?)));
         let (w, s) = (writer.clone(), state.clone());
+        let full_state = state.clone();
         let err_state = state.clone();
-        let on_data = move |data: &[f32]| {
-            if let Ok(mut guard) = w.lock() {
-                if let Some(wr) = guard.as_mut() {
-                    for x in data {
-                        let _ = wr.write_sample(*x);
+        let mut written: u64 = 0;
+        let mut full = false;
+        let mut on_data = move |data: &[f32]| {
+            let mono = super::to_mono_i16(data, channels);
+            if !full && written + 2 * mono.len() as u64 > super::MAX_WAV_BYTES {
+                full = true;
+                let hours = super::MAX_WAV_BYTES as f64 / (2.0 * rate as f64 * 3600.0);
+                report(&full_state, "", &format!(
+                    "This recording reached the longest Notetaker can save in one go (about {hours:.0} hours); \
+                     the rest was not recorded. Stop and start a new recording to go on."
+                ));
+            }
+            if !full {
+                if let Ok(mut guard) = w.lock() {
+                    if let Some(wr) = guard.as_mut() {
+                        for x in &mono {
+                            let _ = wr.write_sample(*x);
+                        }
                     }
                 }
+                written += 2 * mono.len() as u64;
             }
             let rms = (data.iter().map(|x| x * x).sum::<f32>() / data.len().max(1) as f32).sqrt();
             with(&s, |st| {
@@ -445,10 +461,36 @@ mod backend {
     }
 }
 
+/// A WAV file can hold at most 4 GiB of sound; stop a little before that.
+pub const MAX_WAV_BYTES: u64 = 4_000_000_000;
+
+/// Interleaved samples from the device, averaged to one channel, as 16-bit.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn to_mono_i16(data: &[f32], channels: usize) -> Vec<i16> {
+    data.chunks(channels.max(1))
+        .map(|frame| {
+            let v = frame.iter().sum::<f32>() / frame.len() as f32;
+            (v.clamp(-1.0, 1.0) * 32767.0).round() as i16
+        })
+        .collect()
+}
+
 /// The app is quitting: close the files properly but leave the meeting marked as
 /// recording, so the next start processes whatever was saved.
 pub fn shutdown() {
     if let Some(rec) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).take() {
         (rec.stop)();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stereo_becomes_mono_16_bit() {
+        assert_eq!(to_mono_i16(&[1.0, 0.0, -0.5, -0.5, 2.0, 2.0], 2), vec![16384, -16384, 32767]);
+        assert_eq!(to_mono_i16(&[0.25, 0.25, 0.25, 0.25], 4), vec![8192]);
+        assert_eq!(to_mono_i16(&[0.5], 1), vec![16384]);
     }
 }
