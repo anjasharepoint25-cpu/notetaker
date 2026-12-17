@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
+
 import numpy as np
 
 from . import store
@@ -64,11 +65,17 @@ def find_turns(audio: np.ndarray) -> list[tuple[float, float, int]]:
     threads = max(1, (os.cpu_count() or 2) - 1)
     config = so.OfflineSpeakerDiarizationConfig(
         segmentation=so.OfflineSpeakerSegmentationModelConfig(
-            pyannote=so.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(segmentation)),
+            pyannote=so.OfflineSpeakerSegmentationPyannoteModelConfig(
+                model=str(segmentation)
+            ),
             num_threads=threads,
         ),
-        embedding=so.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=threads),
-        clustering=so.FastClusteringConfig(num_clusters=-1, threshold=CLUSTER_THRESHOLD),
+        embedding=so.SpeakerEmbeddingExtractorConfig(
+            model=str(embedding), num_threads=threads
+        ),
+        clustering=so.FastClusteringConfig(
+            num_clusters=-1, threshold=CLUSTER_THRESHOLD
+        ),
         min_duration_on=0.3,
         min_duration_off=0.5,
     )
@@ -79,7 +86,9 @@ def find_turns(audio: np.ndarray) -> list[tuple[float, float, int]]:
     return [(t.start, t.end, int(t.speaker)) for t in result]
 
 
-def assign(segments: list[Segment], turns: list[tuple[float, float, int]], first: int = 1) -> int:
+def assign(
+    segments: list[Segment], turns: list[tuple[float, float, int]], first: int = 1
+) -> int:
     """Give each line the voice that talks most during it, numbering voices in
     the order they first speak, from `first`. Returns how many voices were used.
     Leaves the lines alone when there's only one voice."""
@@ -92,7 +101,11 @@ def assign(segments: list[Segment], turns: list[tuple[float, float, int]], first
             if o > 0:
                 overlap[spk] = overlap.get(spk, 0.0) + o
         if not overlap:  # nothing overlaps: take the nearest stretch
-            near = min(turns, key=lambda t: min(abs(t[0] - seg.end), abs(t[1] - seg.start)), default=None)
+            near = min(
+                turns,
+                key=lambda t: min(abs(t[0] - seg.end), abs(t[1] - seg.start)),
+                default=None,
+            )
             picks.append(near[2] if near else None)
         else:
             picks.append(max(overlap, key=lambda k: overlap[k]))
@@ -101,7 +114,7 @@ def assign(segments: list[Segment], turns: list[tuple[float, float, int]], first
             numbers[p] = first + len(numbers)
     if len(numbers) < 2:
         return 0
-    for seg, p in zip(segments, picks):
+    for seg, p in zip(segments, picks, strict=True):
         if p is not None:
             seg.speaker = f"{LABEL} {numbers[p]}"
     return len(numbers)
@@ -116,4 +129,3 @@ def label_track(audio: np.ndarray, segments: list[Segment], first: int = 1) -> i
         return assign(segments, find_turns(audio), first)
     except Exception:  # noqa: BLE001 (speakers are a bonus, not essential)
         return 0
-
