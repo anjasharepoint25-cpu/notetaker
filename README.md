@@ -101,6 +101,10 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 ```
 
 The Rust/Tauri version is in [`app-rust/`](app-rust/); see [handoff.md](handoff.md).
+To time it on a recording: `cd app-rust && cargo run --release --example bench -- meeting.m4a --old-order`.
+On a Mac it uses the Neural Engine for the speech model's encoder when
+[`ggml-large-v3-turbo-encoder.mlmodelc.zip`](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-large-v3-turbo-encoder.mlmodelc.zip)
+is unzipped into `~/Notetaker/models` (the first run after that is slow while macOS prepares it).
 Contributions are welcome, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License

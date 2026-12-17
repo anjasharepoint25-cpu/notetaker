@@ -394,7 +394,7 @@ const INDONESIAN_LIKE: &[&str] = &["id", "ms", "jw", "su"];
 pub fn coreml_encoder_path(model: &Path) -> std::path::PathBuf {
     let mut stem = model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(pos) = stem.rfind('-') {
-        let b = stem[pos..].as_bytes();
+        let b = &stem.as_bytes()[pos..];
         if b.len() == 5 && b[1] == b'q' && b[3] == b'_' {
             stem.truncate(pos);
         }

@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Rust app on the Mac: tells speakers apart, like the Windows and Python
+  versions (sherpa-onnx, built into the app).
+- Rust app on the Mac: can run the speech model's encoder on the Neural Engine
+  (Core ML) when `ggml-large-v3-turbo-encoder.mlmodelc` is in
+  `~/Notetaker/models`. Without that file nothing changes.
+- `app-rust/examples/bench.rs` and a "Mac speed check" workflow that time the
+  slow steps.
+
+### Changed
+
+- Rust app: recognising the languages is faster. Utterances of the same
+  length are done together, so the speech model changes its input size at
+  most 6 times instead of once for almost every utterance. The text is the
+  same as before.
+
 ## [0.3.1] - 2026-12-08
 
 ### Fixed
