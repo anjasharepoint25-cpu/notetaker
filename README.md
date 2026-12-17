@@ -96,7 +96,7 @@ Good to know:
 
 ### Run from source
 
-The Python app (the Mac version) needs Python 3.10 or newer. Speech-to-text on
+The Python app (the Mac version) needs Python 3.11 or newer. Speech-to-text on
 the computer needs a Mac with Apple Silicon; on other computers the app still
 starts, and uploads work with Gemini or Deepgram chosen under **Settings**.
 
