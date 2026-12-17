@@ -111,9 +111,7 @@ def _glued(acronyms: list[str]) -> _Rule:
     """'RUPTLENG' -> 'RUPTL', 'RUPTLNYA' -> 'RUPTL-nya': an unknown all-caps
     word that starts with a known term of 4+ letters plus up to 3 letters."""
     known = set(acronyms)
-    longest_first = sorted(
-        (a for a in acronyms if len(a) >= 4), key=len, reverse=True
-    )
+    longest_first = sorted((a for a in acronyms if len(a) >= 4), key=len, reverse=True)
 
     def fix(m: re.Match[str]) -> str:
         word = m.group(0)
