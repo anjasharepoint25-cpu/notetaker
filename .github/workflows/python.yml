@@ -1,0 +1,59 @@
+# Checks the Python app on GitHub's computers for every push to main and every
+# pull request: the tests, the style check (ruff) and the type check (mypy).
+# A red cross on a pull request means one of them failed; open the run to see which.
+name: Python checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the newest Python that pyproject.toml supports.
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Notetaker and the test tools
+        run: pip install -e ".[dev]"
+      - name: Run the tests
+        run: pytest
+
+  lint:
+    name: Style and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Notetaker and the test tools
+        run: pip install -e ".[dev]"
+      - name: Style check (ruff)
+        run: ruff check .
+      - name: Formatting check (ruff)
+        run: ruff format --check .
+      - name: Type check (mypy)
+        run: mypy src

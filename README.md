@@ -94,13 +94,42 @@ Good to know:
 
 ## For developers
 
+### Run from source
+
+The Python app (the Mac version) needs Python 3.10 or newer. Speech-to-text on
+the computer needs a Mac with Apple Silicon; on other computers the app still
+starts, and uploads work with Gemini or Deepgram chosen under **Settings**.
+
 ```bash
-uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python -e ".[dev]"
-.venv/bin/python -m pytest
+git clone https://github.com/anjasharepoint25-cpu/notetaker.git
+cd notetaker
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+notetaker                        # opens http://127.0.0.1:8765 in your browser
 ```
 
-The Rust/Tauri version is in [`app-rust/`](app-rust/); see [handoff.md](handoff.md).
+With [uv](https://docs.astral.sh/uv/) instead: `uv venv --python 3.13 .venv`,
+then `uv pip install --python .venv/bin/python -e ".[dev]"`.
+
+### Checks
+
+Run these before opening a pull request. GitHub runs the same ones on every
+pull request (see the **Python checks** workflow).
+
+```bash
+pytest                  # the tests
+ruff check .            # style
+ruff format --check .   # formatting (`ruff format .` fixes it)
+mypy src                # types
+```
+
+### Rust version
+
+The Rust/Tauri version (the Windows app, and a second Mac app) is in
+[`app-rust/`](app-rust/). Test it with `cargo test --release --lib` in that
+folder. [handoff.md](handoff.md) says where that work stands.
+
 Contributions are welcome, please read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
