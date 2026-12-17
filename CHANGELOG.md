@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Misheard names and terms are fixed in the transcript before the minutes are
+  written, on Mac (Python) and Windows/Mac (Rust), for every transcriber:
+  spelled-out acronyms ("R U P T L", "er u pe te el" -> RUPTL), a term with
+  letters stuck to it ("RUPTLENG" -> RUPTL), and lost capitals (pln -> PLN,
+  kwh -> kWh, git hub -> GitHub). Ordinary words are left alone.
+- Names & Terms can teach how a term gets misheard:
+  `RUPTL = ruptel, rup tl`. The speech model and the minutes only get the
+  right spelling.
+- A new "Pemerintahan & Regulasi" dictionary, about 80 more energy, finance
+  and IT terms, and known mishearings for some of them.
+- `python -m notetaker.evaluate` measures word error rate and how many terms
+  came out right, against a hand-corrected transcript (see `tests/eval`).
+
+### Changed
+
+- The speech model gets your own terms first, then hard dictionary terms
+  (acronyms, names), and plain words it already knows last, since it only
+  reads the top of the list.
+
 ## [0.3.1] - 2026-12-08
 
 ### Fixed

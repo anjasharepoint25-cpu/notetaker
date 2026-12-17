@@ -8,4 +8,5 @@ pub mod recorder;
 pub mod server;
 pub mod speakers;
 pub mod store;
+pub mod terms;
 pub mod transcribe;

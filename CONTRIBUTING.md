@@ -22,6 +22,21 @@ ruff check .
 mypy src
 ```
 
+## Measuring Accuracy
+
+`tests/eval` holds the cases misheard names and terms are checked against
+(`term_cases.json`, used by both the Python and the Rust tests) and a sample
+meeting. To measure a real meeting, put the transcript Notetaker made next to
+a hand-corrected copy, as `<name>.hyp.txt` and `<name>.ref.txt`, and run:
+
+```bash
+python -m notetaker.evaluate path/to/folder --kamus energi,kantor
+```
+
+It prints the word error rate and the share of terms spelled right, before
+and after Names & Terms fix the transcript. Keep real recordings and
+transcripts out of the repository unless everyone in them agreed.
+
 ## Pull Requests
 
 - Keep changes focused and documented.
