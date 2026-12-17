@@ -1,0 +1,96 @@
+# Checks speech-to-text and speaker detection of the Rust app on one of
+# GitHub's Macs, with a made-up mixed English/Indonesian meeting spoken by the
+# Mac's own voices. It prints timings and the transcript in the log.
+#
+# GitHub's Macs are virtual machines: no Neural Engine and a slow or no GPU, so
+# the timings only compare versions with each other (e.g. the old and new
+# language-detection order), not with a real Mac.
+name: Mac speed check
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "app-rust/src/transcribe.rs"
+      - "app-rust/src/speakers.rs"
+      - "app-rust/examples/bench.rs"
+      - ".github/workflows/mac-speed.yml"
+
+jobs:
+  bench:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      SOURCE_DATE_EPOCH: "1700000000"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app-rust
+          key: generic-cpu-1
+
+      - name: Cache the models
+        uses: actions/cache@v4
+        with:
+          path: ~/Notetaker/models
+          key: models-large-v3-turbo-q8_0-speakers-1
+
+      - name: Run the tests
+        working-directory: app-rust
+        run: cargo test --release --lib
+
+      - name: Build the benchmark
+        working-directory: app-rust
+        run: cargo build --release --example bench
+
+      - name: Make a test meeting with the Mac's voices
+        run: |
+          say -v '?' | grep -E 'Damayanti|Samantha|Daniel' || true
+          mkdir -p meeting
+          n=0
+          while IFS='|' read -r voice text; do
+            n=$((n+1))
+            say -v "$voice" --file-format=WAVE --data-format=LEI16@16000 -o "meeting/$(printf %02d $n).wav" "$text"
+          done <<'LINES'
+          Samantha|Good morning everyone. Let's start with the update on the power plant project.
+          Damayanti|Selamat pagi. Untuk proyek PLTU Batam, pengujian turbin sudah selesai minggu lalu.
+          Samantha|Great. Do we have the final report from the contractor yet?
+          Damayanti|Belum, laporannya akan dikirim hari Jumat. Kita masih menunggu data dari lapangan.
+          Daniel|I can follow up with them today and share the numbers in the RUPTL review.
+          Damayanti|Oke, terima kasih. Tolong kirim juga ke tim keuangan supaya anggarannya bisa dihitung.
+          Samantha|Sounds good. Let's finalize the timeline next week.
+          Daniel|Agreed. I will send the meeting notes this afternoon.
+          LINES
+          python3 - <<'PY'
+          import glob, wave
+          silence = b"\0\0" * 16000 * 1  # one second between people
+          parts = sorted(glob.glob("meeting/*.wav"))
+          with wave.open("meeting.wav", "wb") as out:
+              out.setnchannels(1); out.setsampwidth(2); out.setframerate(16000)
+              for p in parts:
+                  with wave.open(p) as w:
+                      out.writeframes(w.readframes(w.getnframes()) + silence)
+          print("meeting.wav:", sum(wave.open(p).getnframes() for p in parts) / 16000 + len(parts), "s")
+          PY
+
+      - name: Time the steps (GPU or CPU)
+        working-directory: app-rust
+        run: ./target/release/examples/bench ../meeting.wav --old-order
+
+      - name: Same with the Core ML encoder
+        # The encoder file is about 1.2 GB. A virtual Mac has no Neural Engine,
+        # so this only checks that the Core ML path runs and gives the same text.
+        continue-on-error: true
+        working-directory: app-rust
+        run: |
+          cd ~/Notetaker/models
+          if [ ! -d ggml-large-v3-turbo-encoder.mlmodelc ]; then
+            curl -fL --retry 3 -o enc.zip https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-encoder.mlmodelc.zip
+            unzip -q enc.zip && rm enc.zip
+          fi
+          cd "$GITHUB_WORKSPACE/app-rust"
+          ./target/release/examples/bench ../meeting.wav --old-order --no-speakers
+          rm -rf ~/Notetaker/models/ggml-large-v3-turbo-encoder.mlmodelc
