@@ -3,13 +3,14 @@
 Used when chosen under Settings, or as a backup when Gemini fails (for
 example when its free limit is reached). New Deepgram accounts get free
 credit. The recording is sent in pieces of at most 25 minutes, in Deepgram's
-Indonesian mode (English words in between still come through); Names & terms go along as key terms. Telling
-voices apart still happens on this computer.
+Indonesian mode (English words in between still come through); Names & terms
+go along as key terms. Telling voices apart still happens on this computer.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import urllib.error
 import urllib.parse
@@ -24,6 +25,8 @@ from .transcribe import SAMPLE_RATE, ProgressFn, Segment, load_audio, split_poin
 
 URL = "https://api.deepgram.com/v1/listen"
 MAX_TERMS = 50  # Deepgram advises the 20-50 most important terms
+MAX_EXTRA = 3  # letters Deepgram may tack onto an acronym ("RUPTLENG")
+_CAPS_WORD = re.compile(r"^([A-Z]+)(\W*)$")
 TIMEOUT = 30 * 60
 
 
@@ -64,6 +67,29 @@ def words_of(response: dict[str, Any]) -> list[dict[str, Any]]:
                 }
             )
     return out
+
+
+def snap_acronyms(words: list[dict[str, Any]], glossary: list[str]) -> None:
+    """Cut letters Deepgram's Indonesian mode tacks onto ALL-CAPS terms.
+
+    With key terms it sometimes runs the term into the next sound, so "RUPTL"
+    comes back as "RUPTLENG". A word in capitals that starts with an ALL-CAPS
+    term of 3+ letters and has at most 3 letters more is set back to the term.
+    Terms that are in the list as they are ("PLTGU" next to "PLTG") stay, and
+    an added "NYA" is written the Indonesian way ("PLN-nya").
+    """
+    caps = {t.strip() for t in glossary if t.strip().isalpha() and t.strip().isupper()}
+    prefixes = sorted((t for t in caps if len(t) >= 3), key=len, reverse=True)
+    for w in words:
+        m = _CAPS_WORD.match(w["text"])
+        if not m or m.group(1) in caps:
+            continue
+        core, tail = m.groups()
+        for term in prefixes:
+            if core.startswith(term) and len(core) - len(term) <= MAX_EXTRA:
+                extra = core[len(term) :]
+                w["text"] = term + ("-nya" if extra == "NYA" else "") + tail
+                break
 
 
 def _friendly(code: int, body: str) -> DeepgramError:
@@ -137,7 +163,9 @@ def transcribe_deepgram(
                 response = _send(piece, api_key, glossary or [])
             finally:
                 piece.unlink(missing_ok=True)
-            segments.extend(words_to_segments(words_of(response), s / SAMPLE_RATE))
+            words = words_of(response)
+            snap_acronyms(words, glossary or [])
+            segments.extend(words_to_segments(words, s / SAMPLE_RATE))
     if progress:
         progress(1.0, "Transcription finished")
     return segments

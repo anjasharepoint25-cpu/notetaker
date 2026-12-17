@@ -10,6 +10,11 @@ All notable changes to this project will be documented in this file.
   a test meeting it split sentences properly and heard more words right,
   while English words in between still came through.
 
+### Fixed
+
+- In Deepgram's Indonesian mode, ALL-CAPS terms from Names & terms that come
+  back with extra letters ("RUPTLENG") are set back to the term ("RUPTL").
+
 ## [0.3.1] - 2026-12-08
 
 ### Fixed
