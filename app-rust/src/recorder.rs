@@ -7,6 +7,7 @@
 //!
 //! Mac: runs the small Swift recorder (the only way to get the computer's sound).
 //! Windows: records with cpal; the computer's sound comes from WASAPI loopback.
+//! The parts that don't need a sound device are in `capture.rs`, with their tests.
 
 use crate::pipeline;
 use crate::store::{self, Meta};
@@ -55,6 +56,9 @@ fn message(code: &str) -> Option<String> {
         ),
         "no_mic" => "No microphone was found. Plug one in or check the sound settings.".into(),
         "no_output" => "No speaker or headphone output was found to record the computer's sound from.".into(),
+        "mic_silent" => format!(
+            "Notetaker is getting only silence from the microphone. Check that it isn't muted, and that {settings} → {mic_pane} lets desktop apps use it."
+        ),
         _ => return None,
     })
 }
@@ -82,7 +86,13 @@ fn with<R>(s: &Shared, f: impl FnOnce(&mut State) -> R) -> R {
 /// Report an error event: before the start it fails the start, after it is a warning.
 fn report(s: &Shared, code: &str, fallback: &str) {
     let text = message(code).unwrap_or_else(|| fallback.to_string());
-    with(s, |st| if st.started { st.warnings.push(text) } else { st.error = Some(text) });
+    with(s, |st| {
+        if !st.started {
+            st.error = Some(text);
+        } else if !st.warnings.contains(&text) {
+            st.warnings.push(text);
+        }
+    });
 }
 
 struct Recording {
@@ -95,7 +105,8 @@ struct Recording {
 
 static CURRENT: Mutex<Option<Recording>> = Mutex::new(None);
 
-pub fn start(title: &str, mode: &str, language: &str) -> Result<String, RecordingError> {
+/// `mic` is the name of the microphone to use (Windows); `None` uses the default.
+pub fn start(title: &str, mode: &str, language: &str, mic: Option<&str>) -> Result<String, RecordingError> {
     let mut current = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     if current.is_some() {
         return Err(RecordingError("A recording is already running.".into()));
@@ -118,6 +129,7 @@ pub fn start(title: &str, mode: &str, language: &str) -> Result<String, Recordin
         ("mode", json!(mode)),
         ("tracks", json!(tracks.iter().map(|(_, f, l)| json!({"file": f, "label": l})).collect::<Vec<_>>())),
         ("language", json!(language)),
+        ("mic_device", json!(mic)),
         ("glossary", json!(store::read_glossary())),
         ("status", json!("recording")),
         ("progress", json!(0.0)),
@@ -130,7 +142,7 @@ pub fn start(title: &str, mode: &str, language: &str) -> Result<String, Recordin
 
     let state: Shared = Arc::default();
     let files: Vec<(&str, PathBuf)> = tracks.iter().map(|(k, f, _)| (*k, folder.join(f))).collect();
-    let stop = match backend::launch(&files, state.clone()) {
+    let stop = match backend::launch(&files, mic, state.clone()) {
         Ok(stop) => stop,
         Err(e) => {
             let _ = store::update_meta(&meeting_id, &[("status", json!("error")), ("error", json!(e.0))]);
@@ -234,6 +246,11 @@ pub fn permission_check() -> Value {
     backend::permission_check()
 }
 
+/// The microphones that can be chosen (Windows), and which one is the default.
+pub fn devices() -> Value {
+    backend::devices()
+}
+
 // ---------------------------------------------------------------- Mac
 
 #[cfg(not(target_os = "windows"))]
@@ -257,7 +274,12 @@ mod backend {
         candidates.into_iter().find(|p| p.exists())
     }
 
-    pub fn launch(files: &[(&str, PathBuf)], state: Shared) -> Result<Box<dyn FnOnce() + Send>, RecordingError> {
+    /// The Swift recorder always uses the default microphone.
+    pub fn launch(
+        files: &[(&str, PathBuf)],
+        _mic: Option<&str>,
+        state: Shared,
+    ) -> Result<Box<dyn FnOnce() + Send>, RecordingError> {
         let exe = recorder_path().ok_or_else(|| {
             RecordingError("The recorder is missing from the app. Please reinstall Notetaker.".into())
         })?;
@@ -314,6 +336,10 @@ mod backend {
         }))
     }
 
+    pub fn devices() -> Value {
+        json!({"inputs": [], "default": null})
+    }
+
     pub fn permission_check() -> Value {
         let Some(exe) = recorder_path() else {
             return json!({"mic": "missing", "system": "missing"});
@@ -337,120 +363,328 @@ mod backend {
 #[cfg(target_os = "windows")]
 mod backend {
     use super::*;
+    use crate::capture::{self, notice_text, SilenceWatch, Sink};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{FromSample, SizedSample};
     use std::sync::mpsc;
     use std::time::Instant;
 
-    type Writer = Arc<Mutex<Option<hound::WavWriter<std::io::BufWriter<std::fs::File>>>>>;
+    /// How often to look for a new default device (e.g. headphones plugged in).
+    const CHECK_DEVICES: Duration = Duration::from_secs(2);
+    /// How long to wait before trying a lost device again.
+    const RETRY: Duration = Duration::from_secs(3);
+    /// How often to bring the files' headers up to date.
+    const CHECKPOINT: Duration = Duration::from_secs(5);
 
-    fn open(device: &cpal::Device, kind: &'static str, path: &PathBuf, state: &Shared, loopback: bool)
-        -> Result<(cpal::Stream, Writer), String> {
-        let config = if loopback { device.default_output_config() } else { device.default_input_config() }
-            .map_err(|e| e.to_string())?;
-        // Mono 16-bit at the device's own rate: small enough that the 4 GB a WAV
-        // file can hold lasts about 12 hours at 48 kHz (the device's own
-        // 32-bit multi-channel format filled it in about 1.5 hours).
+    fn name_of(d: &cpal::Device) -> String {
+        d.name().unwrap_or_default()
+    }
+
+    fn label(kind: &str) -> &'static str {
+        if kind == "mic" { "microphone" } else { "computer sound" }
+    }
+
+    /// The device a track records from. The microphone is the one the user chose
+    /// if it is plugged in, otherwise the default; the computer's sound always comes
+    /// from the default output (speakers or headphones), through WASAPI loopback.
+    fn find(host: &cpal::Host, kind: &str, wanted: Option<&str>) -> Option<cpal::Device> {
+        if kind != "mic" {
+            return host.default_output_device();
+        }
+        if wanted.is_some() {
+            if let Ok(devices) = host.input_devices() {
+                let devices: Vec<cpal::Device> = devices.collect();
+                let names: Vec<String> = devices.iter().map(name_of).collect();
+                if let Some(i) = capture::pick_device(&names, wanted) {
+                    return devices.into_iter().nth(i);
+                }
+            }
+        }
+        host.default_input_device()
+    }
+
+    fn config_of(device: &cpal::Device, loopback: bool) -> Result<cpal::SupportedStreamConfig, String> {
+        if loopback { device.default_output_config() } else { device.default_input_config() }.map_err(|e| e.to_string())
+    }
+
+    /// An input stream that hands every buffer to `on_data` as f32, whatever the
+    /// device's own sample format.
+    fn build<T>(
+        device: &cpal::Device,
+        config: &cpal::StreamConfig,
+        mut on_data: impl FnMut(&[f32]) + Send + 'static,
+        on_err: impl FnMut(cpal::StreamError) + Send + 'static,
+    ) -> Result<cpal::Stream, cpal::BuildStreamError>
+    where
+        T: SizedSample,
+        f32: FromSample<T>,
+    {
+        let mut buf: Vec<f32> = Vec::new();
+        device.build_input_stream(
+            config,
+            move |data: &[T], _: &cpal::InputCallbackInfo| {
+                buf.clear();
+                buf.extend(data.iter().map(|x| <f32 as FromSample<T>>::from_sample_(*x)));
+                on_data(&buf);
+            },
+            on_err,
+            None,
+        )
+    }
+
+    /// Start sending one device's sound into `sink`. A lost device is reported on
+    /// `lost` (by track number) so the recording thread can switch to another one.
+    fn open_stream(
+        device: &cpal::Device,
+        config: &cpal::SupportedStreamConfig,
+        kind: &'static str,
+        index: usize,
+        sink: Arc<Sink>,
+        state: &Shared,
+        lost: mpsc::Sender<usize>,
+    ) -> Result<cpal::Stream, String> {
         let channels = config.channels().max(1) as usize;
         let rate = config.sample_rate().0;
-        crate::store::log(&format!("{kind}: {rate} Hz, {channels} channel(s), {:?}", config.sample_format()));
-        let spec = hound::WavSpec { channels: 1, sample_rate: rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        let writer: Writer = Arc::new(Mutex::new(Some(hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?)));
-        let (w, s) = (writer.clone(), state.clone());
-        let full_state = state.clone();
-        let err_state = state.clone();
-        let mut written: u64 = 0;
-        let mut full = false;
-        let mut on_data = move |data: &[f32]| {
-            let mono = super::to_mono_i16(data, channels);
-            if !full && written + 2 * mono.len() as u64 > super::MAX_WAV_BYTES {
-                full = true;
-                let hours = super::MAX_WAV_BYTES as f64 / (2.0 * rate as f64 * 3600.0);
-                report(&full_state, "", &format!(
-                    "This recording reached the longest Notetaker can save in one go (about {hours:.0} hours); \
-                     the rest was not recorded. Stop and start a new recording to go on."
-                ));
+        crate::store::log(&format!(
+            "{kind}: \"{}\", {rate} Hz, {channels} channel(s), {:?}",
+            name_of(device),
+            config.sample_format()
+        ));
+        sink.attach(rate);
+        let s = state.clone();
+        let mut silence = SilenceWatch::default();
+        let on_data = move |data: &[f32]| {
+            let mono = capture::to_mono(data, channels);
+            let (mut sum, mut peak) = (0.0f32, 0.0f32);
+            for x in &mono {
+                sum += x * x;
+                peak = peak.max(x.abs());
             }
-            if !full {
-                if let Ok(mut guard) = w.lock() {
-                    if let Some(wr) = guard.as_mut() {
-                        for x in &mono {
-                            let _ = wr.write_sample(*x);
-                        }
-                    }
-                }
-                written += 2 * mono.len() as u64;
-            }
-            let rms = (data.iter().map(|x| x * x).sum::<f32>() / data.len().max(1) as f32).sqrt();
+            let rms = (sum / mono.len().max(1) as f32).sqrt();
+            let notice = sink.push(&mono);
+            // the computer's sound is often silent; only a silent microphone is odd
+            let silent = kind == "mic" && silence.update(peak, mono.len() as f64 / rate.max(1) as f64);
             with(&s, |st| {
                 st.levels.insert(kind.into(), json!(rms));
             });
+            if let Some(n) = notice {
+                report(&s, "", &notice_text(&n));
+            }
+            if silent {
+                report(&s, "mic_silent", "");
+            }
         };
-        let on_err = move |e: cpal::StreamError| report(&err_state, "", &format!("Recording problem: {e}"));
-        let stream_config: cpal::StreamConfig = config.config();
+        let err_state = state.clone();
+        let on_err = move |e: cpal::StreamError| match e {
+            cpal::StreamError::DeviceNotAvailable => {
+                let _ = lost.send(index);
+            }
+            other => {
+                crate::store::log(&format!("{kind}: stream error: {other}"));
+                report(&err_state, "", &format!("Recording problem with the {}: {other}", label(kind)));
+            }
+        };
+        let cfg: cpal::StreamConfig = config.config();
+        use cpal::SampleFormat as F;
         let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => device.build_input_stream(&stream_config, move |d: &[f32], _: &_| on_data(d), on_err, None),
-            cpal::SampleFormat::I16 => device.build_input_stream(
-                &stream_config,
-                move |d: &[i16], _: &_| on_data(&d.iter().map(|x| *x as f32 / 32768.0).collect::<Vec<_>>()),
-                on_err,
-                None,
-            ),
+            F::F32 => build::<f32>(device, &cfg, on_data, on_err),
+            F::F64 => build::<f64>(device, &cfg, on_data, on_err),
+            F::I8 => build::<i8>(device, &cfg, on_data, on_err),
+            F::I16 => build::<i16>(device, &cfg, on_data, on_err),
+            F::I24 => build::<cpal::I24>(device, &cfg, on_data, on_err),
+            F::I32 => build::<i32>(device, &cfg, on_data, on_err),
+            F::I64 => build::<i64>(device, &cfg, on_data, on_err),
+            F::U8 => build::<u8>(device, &cfg, on_data, on_err),
+            F::U16 => build::<u16>(device, &cfg, on_data, on_err),
+            F::U32 => build::<u32>(device, &cfg, on_data, on_err),
+            F::U64 => build::<u64>(device, &cfg, on_data, on_err),
             other => return Err(format!("Unsupported sound format {other:?}")),
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok((stream, writer))
+        Ok(stream)
     }
 
-    pub fn launch(files: &[(&str, PathBuf)], state: Shared) -> Result<Box<dyn FnOnce() + Send>, RecordingError> {
-        let files: Vec<(String, PathBuf)> = files.iter().map(|(k, p)| (k.to_string(), p.clone())).collect();
+    struct Track {
+        kind: &'static str,
+        sink: Arc<Sink>,
+        stream: Option<cpal::Stream>,
+        device: String,
+        next_try: Instant,
+    }
+
+    fn lost_text(kind: &str) -> String {
+        format!(
+            "The {} was disconnected. Notetaker keeps recording and switches to another one as soon as it can.",
+            label(kind)
+        )
+    }
+
+    /// Open (or reopen) a track on the device it should use now.
+    fn reopen(host: &cpal::Host, t: &mut Track, index: usize, mic: Option<&str>, state: &Shared, lost: &mpsc::Sender<usize>) -> Result<(), String> {
+        let loopback = t.kind != "mic";
+        let device = find(host, t.kind, mic).ok_or_else(|| format!("no {} found", label(t.kind)))?;
+        let config = config_of(&device, loopback)?;
+        let stream = open_stream(&device, &config, t.kind, index, t.sink.clone(), state, lost.clone())?;
+        t.stream = Some(stream);
+        t.device = name_of(&device);
+        Ok(())
+    }
+
+    pub fn launch(
+        files: &[(&str, PathBuf)],
+        mic: Option<&str>,
+        state: Shared,
+    ) -> Result<Box<dyn FnOnce() + Send>, RecordingError> {
+        let files: Vec<(&'static str, PathBuf)> =
+            files.iter().map(|(k, p)| (if *k == "mic" { "mic" } else { "system" }, p.clone())).collect();
+        let mic: Option<String> = mic.map(str::trim).filter(|m| !m.is_empty()).map(String::from);
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (done_tx, done_rx) = mpsc::channel::<()>();
         let thread_state = state.clone();
         // cpal streams can't move between threads, so one thread owns them
         std::thread::spawn(move || {
+            let state = thread_state;
             let host = cpal::default_host();
-            let mut held = vec![];
-            for (kind, path) in &files {
-                let kind: &'static str = if kind == "mic" { "mic" } else { "system" };
-                let (device, loopback, missing) = if kind == "mic" {
-                    (host.default_input_device(), false, "no_mic")
-                } else {
-                    (host.default_output_device(), true, "no_output")
-                };
-                let Some(device) = device else {
-                    report(&thread_state, missing, "");
+            let (lost_tx, lost_rx) = mpsc::channel::<usize>();
+            let mut tracks: Vec<Track> = vec![];
+            for (index, (kind, path)) in files.iter().enumerate() {
+                let kind: &'static str = kind;
+                let Some(device) = find(&host, kind, mic.as_deref()) else {
+                    report(&state, if kind == "mic" { "no_mic" } else { "no_output" }, "");
                     break;
                 };
-                match open(&device, kind, path, &thread_state, loopback) {
-                    Ok(pair) => held.push(pair),
+                if kind == "mic" {
+                    if let Some(wanted) = &mic {
+                        let got = name_of(&device);
+                        if &got != wanted {
+                            with(&state, |st| st.warnings.push(format!(
+                                "The microphone you chose ({wanted}) was not found, so Notetaker is recording from {got}."
+                            )));
+                        }
+                    }
+                }
+                let opened = config_of(&device, kind != "mic").and_then(|config| {
+                    let sink = Arc::new(Sink::create(path, config.sample_rate().0)?);
+                    let stream = open_stream(&device, &config, kind, index, sink.clone(), &state, lost_tx.clone())?;
+                    Ok(Track { kind, sink, stream: Some(stream), device: name_of(&device), next_try: Instant::now() })
+                });
+                match opened {
+                    Ok(track) => tracks.push(track),
                     Err(e) => {
-                        let code = if kind == "mic" && e.to_lowercase().contains("access") { "mic_permission" } else { "" };
-                        report(&thread_state, code, &format!("The recording could not start: {e}"));
+                        crate::store::log(&format!("{kind}: could not start: {e}"));
+                        let lower = e.to_lowercase();
+                        let code = if kind == "mic" && (lower.contains("access") || lower.contains("denied")) {
+                            "mic_permission"
+                        } else {
+                            ""
+                        };
+                        report(&state, code, &format!("The recording could not start: {e}"));
                         break;
                     }
                 }
             }
-            if held.len() == files.len() {
-                with(&thread_state, |st| st.started = true);
+            if tracks.len() == files.len() {
+                with(&state, |st| st.started = true);
                 let began = Instant::now();
-                while stop_rx.recv_timeout(Duration::from_millis(250)).is_err() {
-                    with(&thread_state, |st| st.seconds = began.elapsed().as_secs_f64());
+                let (mut last_check, mut last_checkpoint) = (began, began);
+                loop {
+                    match stop_rx.recv_timeout(Duration::from_millis(250)) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        _ => break,
+                    }
+                    let now = Instant::now();
+                    with(&state, |st| st.seconds = began.elapsed().as_secs_f64());
+
+                    // a device was unplugged: drop its stream and try again soon
+                    while let Ok(i) = lost_rx.try_recv() {
+                        if let Some(t) = tracks.get_mut(i) {
+                            if t.stream.take().is_some() {
+                                crate::store::log(&format!("{}: \"{}\" was disconnected", t.kind, t.device));
+                                with(&state, |st| st.levels.insert(t.kind.into(), json!(0.0)));
+                                report(&state, "", &lost_text(t.kind));
+                            }
+                            t.next_try = now;
+                        }
+                    }
+
+                    // the device to use changed (new default, or the chosen mic is back)
+                    if now.duration_since(last_check) >= CHECK_DEVICES {
+                        last_check = now;
+                        for t in tracks.iter_mut().filter(|t| t.stream.is_some()) {
+                            let want = find(&host, t.kind, mic.as_deref()).map(|d| name_of(&d));
+                            if let Some(want) = want.filter(|w| !w.is_empty() && *w != t.device) {
+                                crate::store::log(&format!("{}: switching from \"{}\" to \"{want}\"", t.kind, t.device));
+                                t.stream = None;
+                                t.next_try = now;
+                            }
+                        }
+                    }
+
+                    for (i, t) in tracks.iter_mut().enumerate() {
+                        if t.stream.is_some() || now < t.next_try {
+                            continue;
+                        }
+                        let before = t.device.clone();
+                        match reopen(&host, t, i, mic.as_deref(), &state, &lost_tx) {
+                            Ok(()) => {
+                                with(&state, |st| st.warnings.retain(|w| *w != lost_text(t.kind)));
+                                if t.device != before {
+                                    report(&state, "", &format!("Now recording the {} from {}.", label(t.kind), t.device));
+                                }
+                            }
+                            Err(e) => {
+                                crate::store::log(&format!("{}: reopen failed: {e}", t.kind));
+                                t.next_try = now + RETRY;
+                            }
+                        }
+                    }
+
+                    // fill gaps (nothing playing, or a device missing) so tracks stay in step
+                    for t in &tracks {
+                        if let Some(n) = t.sink.pad_to_now() {
+                            report(&state, "", &notice_text(&n));
+                        }
+                    }
+
+                    if now.duration_since(last_checkpoint) >= CHECKPOINT {
+                        last_checkpoint = now;
+                        for t in &tracks {
+                            if let Some(n) = t.sink.checkpoint() {
+                                report(&state, "", &notice_text(&n));
+                            }
+                        }
+                    }
                 }
             }
-            for (stream, writer) in held {
-                drop(stream);
-                if let Some(w) = writer.lock().ok().and_then(|mut g| g.take()) {
-                    let _ = w.finalize();
+            for t in tracks.iter_mut() {
+                t.stream = None;
+            }
+            for t in &tracks {
+                if let Err(e) = t.sink.finish() {
+                    crate::store::log(&format!("{}: could not close the file: {e}", t.kind));
                 }
             }
-            with(&thread_state, |st| st.finished = true);
+            with(&state, |st| st.finished = true);
             let _ = done_tx.send(());
         });
         Ok(Box::new(move || {
             let _ = stop_tx.send(());
-            let _ = done_rx.recv_timeout(Duration::from_secs(10));
+            // closing a long file can take a moment; the minutes must not start before
+            if done_rx.recv_timeout(Duration::from_secs(30)).is_err() {
+                crate::store::log("recorder: the recording thread did not finish in 30 s");
+            }
         }))
+    }
+
+    pub fn devices() -> Value {
+        let host = cpal::default_host();
+        let inputs: Vec<String> = host
+            .input_devices()
+            .map(|ds| ds.map(|d| name_of(&d)).filter(|n| !n.is_empty()).collect())
+            .unwrap_or_default();
+        let default = host.default_input_device().map(|d| name_of(&d));
+        json!({"inputs": inputs, "default": default})
     }
 
     pub fn permission_check() -> Value {
@@ -461,20 +695,6 @@ mod backend {
     }
 }
 
-/// A WAV file can hold at most 4 GiB of sound; stop a little before that.
-pub const MAX_WAV_BYTES: u64 = 4_000_000_000;
-
-/// Interleaved samples from the device, averaged to one channel, as 16-bit.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn to_mono_i16(data: &[f32], channels: usize) -> Vec<i16> {
-    data.chunks(channels.max(1))
-        .map(|frame| {
-            let v = frame.iter().sum::<f32>() / frame.len() as f32;
-            (v.clamp(-1.0, 1.0) * 32767.0).round() as i16
-        })
-        .collect()
-}
-
 /// The app is quitting: close the files properly but leave the meeting marked as
 /// recording, so the next start processes whatever was saved.
 pub fn shutdown() {
@@ -483,14 +703,3 @@ pub fn shutdown() {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stereo_becomes_mono_16_bit() {
-        assert_eq!(to_mono_i16(&[1.0, 0.0, -0.5, -0.5, 2.0, 2.0], 2), vec![16384, -16384, 32767]);
-        assert_eq!(to_mono_i16(&[0.25, 0.25, 0.25, 0.25], 4), vec![8192]);
-        assert_eq!(to_mono_i16(&[0.5], 1), vec![16384]);
-    }
-}

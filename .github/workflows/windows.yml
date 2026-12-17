@@ -1,6 +1,20 @@
 # Builds the Windows installer (Notetaker_x.y.z_x64-setup.exe) on GitHub's own
 # Windows computers. Run it from the Actions tab ("Run workflow") or by pushing.
 # The installer appears under the run's "Artifacts".
+#
+# Code signing (removes the "Windows protected your PC" warning once Windows
+# trusts the certificate). It is off until one of these is set up under the
+# repository's Settings → Secrets and variables → Actions; see
+# docs/windows-code-signing.md for how to get a certificate and what to enter.
+#   A. Azure Artifact Signing (formerly Trusted Signing):
+#      secrets AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET and
+#      variables ARTIFACT_SIGNING_ENDPOINT, ARTIFACT_SIGNING_ACCOUNT, ARTIFACT_SIGNING_PROFILE
+#   B. A certificate as a .pfx file:
+#      secrets WINDOWS_CERTIFICATE (the .pfx, base64) and WINDOWS_CERTIFICATE_PASSWORD;
+#      optional variable WINDOWS_TIMESTAMP_URL (your certificate seller's timestamp server)
+#   C. SignPath (free for open-source projects that qualify): secret SIGNPATH_API_TOKEN and
+#      variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG.
+#      Runs only when started by hand ("Run workflow"), because each signing is approved by hand.
 name: Windows app
 
 on:
@@ -22,6 +36,10 @@ jobs:
       # transcribing on laptops without AVX-512. whisper.cpp switches its
       # "optimize for this machine" default off when this variable is set.
       SOURCE_DATE_EPOCH: "1700000000"
+      # Which kind of signing is set up (secrets can't be used in "if:" directly).
+      SIGN_AZURE: ${{ secrets.AZURE_CLIENT_SECRET != '' && vars.ARTIFACT_SIGNING_ACCOUNT != '' }}
+      SIGN_PFX: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+      SIGN_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' && github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -42,12 +60,96 @@ jobs:
         working-directory: app-rust
         run: cargo test --release --lib
 
+      # A: Tauri signs the app and the installer with Azure Artifact Signing.
+      - name: Set up signing with Azure Artifact Signing
+        if: env.SIGN_AZURE == 'true'
+        shell: pwsh
+        env:
+          ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          CERT_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          cargo install artifact-signing-cli --version "^0.12" --locked
+          $endpoint = if ($env:ENDPOINT) { $env:ENDPOINT } else { "https://wus2.codesigning.azure.net" }
+          $command = "artifact-signing-cli -e $endpoint -a $env:ACCOUNT -c $env:CERT_PROFILE -d Notetaker %1"
+          @{ bundle = @{ windows = @{ signCommand = $command } } } | ConvertTo-Json -Depth 5 |
+            Set-Content -Encoding utf8 app-rust/signing.json
+          Write-Host "Signing with Azure Artifact Signing (account $env:ACCOUNT)"
+
+      # B: Tauri signs with a certificate from a .pfx file, through signtool.
+      - name: Set up signing with a .pfx certificate
+        if: env.SIGN_AZURE != 'true' && env.SIGN_PFX == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "certificate.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String(($env:WINDOWS_CERTIFICATE -replace '\s', '')))
+          $password = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          $timestamp = if ($env:TIMESTAMP_URL) { $env:TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+          @{ bundle = @{ windows = @{
+              certificateThumbprint = $cert.Thumbprint
+              digestAlgorithm = "sha256"
+              timestampUrl = $timestamp
+          } } } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 app-rust/signing.json
+          Write-Host "Signing with the certificate for $($cert.Subject), valid until $($cert.NotAfter)"
+
       - name: Build the installer
         working-directory: app-rust
-        run: cargo tauri build --bundles nsis
+        env:
+          # only used by Azure Artifact Signing
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        shell: pwsh
+        run: |
+          if (Test-Path signing.json) {
+            cargo tauri build --bundles nsis --config signing.json
+          } else {
+            Write-Host "::notice::No code signing set up: the installer is unsigned (see docs/windows-code-signing.md)."
+            cargo tauri build --bundles nsis
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check the signature
+        if: env.SIGN_AZURE == 'true' || env.SIGN_PFX == 'true'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem app-rust/target/release/bundle/nsis/*.exe) + @(Get-Item app-rust/target/release/notetaker.exe)
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            Write-Host "$($f.Name): $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -eq 'NotSigned') { throw "$($f.Name) was not signed" }
+          }
 
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
           name: Notetaker-Windows-installer
           path: app-rust/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+      # C: SignPath signs the installer that was just uploaded, after someone approves it there.
+      - name: Sign with SignPath
+        if: env.SIGN_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - uses: actions/upload-artifact@v4
+        if: env.SIGN_SIGNPATH == 'true'
+        with:
+          name: Notetaker-Windows-installer-signed
+          path: signed/*.exe
           if-no-files-found: error
