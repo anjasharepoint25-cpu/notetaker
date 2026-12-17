@@ -788,9 +788,10 @@ mod tests {
 
     #[test]
     fn coreml_file_name() {
-        let p = |s: &str| coreml_encoder_path(Path::new(s)).to_string_lossy().into_owned();
-        assert_eq!(p("/m/ggml-large-v3-turbo-q8_0.bin"), "/m/ggml-large-v3-turbo-encoder.mlmodelc");
-        assert_eq!(p("/m/ggml-large-v3-turbo.bin"), "/m/ggml-large-v3-turbo-encoder.mlmodelc");
+        let dir = Path::new("models");
+        let p = |s: &str| coreml_encoder_path(&dir.join(s));
+        assert_eq!(p("ggml-large-v3-turbo-q8_0.bin"), dir.join("ggml-large-v3-turbo-encoder.mlmodelc"));
+        assert_eq!(p("ggml-large-v3-turbo.bin"), dir.join("ggml-large-v3-turbo-encoder.mlmodelc"));
     }
 
     #[test]
