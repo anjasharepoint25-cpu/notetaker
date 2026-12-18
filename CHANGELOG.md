@@ -6,6 +6,22 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Misheard names and terms are fixed in the transcript before the minutes are
+  written, on Mac (Python) and Windows/Mac (Rust), for every transcriber:
+  spelled-out acronyms ("R U P T L", "er u pe te el" -> RUPTL), a term with
+  letters stuck to it ("RUPTLENG" -> RUPTL), and lost capitals (pln -> PLN,
+  kwh -> kWh, git hub -> GitHub). Ordinary words are left alone.
+- Names & Terms can teach how a term gets misheard:
+  `RUPTL = ruptel, rup tl`. The speech model and the minutes only get the
+  right spelling.
+- A new "Pemerintahan & Regulasi" dictionary, about 80 more energy, finance
+  and IT terms, and known mishearings for some of them.
+- `python -m notetaker.evaluate` measures word error rate and how many terms
+  came out right, against a hand-corrected transcript (see `tests/eval`).
+- Windows: choose which microphone to record from on the New Meeting page. If it
+  isn't plugged in when you start, Notetaker uses the default and says so.
+- Windows build: the installer is signed automatically once a code-signing
+  certificate is set up (see `docs/windows-code-signing.md`).
 - Rust app on the Mac: tells speakers apart, like the Windows and Python
   versions (sherpa-onnx, built into the app).
 - Rust app on the Mac: can run the speech model's encoder on the Neural Engine
@@ -16,10 +32,31 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The speech model gets your own terms first, then hard dictionary terms
+  (acronyms, names), and plain words it already knows last, since it only
+  reads the top of the list.
 - Rust app: recognising the languages is faster. Utterances of the same
   length are done together, so the speech model changes its input size at
   most 6 times instead of once for almost every utterance. The text is the
   same as before.
+
+### Fixed
+
+- Windows: in Online and Hybrid meetings the call's sound stayed in step with
+  the microphone only while something was playing; Windows sends nothing from
+  the computer's sound during silence, so the transcript times drifted. Gaps
+  are now filled with silence.
+- Windows: unplugging the microphone or headset no longer ends the sound for the
+  rest of the meeting. Notetaker switches to another device and switches back,
+  and it follows the computer's sound when you change between speakers and
+  headphones.
+- Windows: a full disk is reported during the meeting instead of losing the rest
+  silently, and the recording files are kept readable every few seconds, so a
+  crash or power cut keeps what was recorded.
+- Windows: a microphone that sends only silence (muted, or blocked in Windows
+  privacy settings) is reported during the meeting.
+- Windows: microphones in less common sound formats (24- or 32-bit, 8-bit) can
+  record.
 
 ## [0.3.1] - 2026-12-08
 

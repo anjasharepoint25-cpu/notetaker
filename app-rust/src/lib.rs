@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod capture;
 pub mod deepgram;
 pub mod export;
 pub mod gemini;
@@ -8,4 +9,5 @@ pub mod recorder;
 pub mod server;
 pub mod speakers;
 pub mod store;
+pub mod terms;
 pub mod transcribe;

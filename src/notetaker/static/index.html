@@ -343,7 +343,8 @@
   <div class="label">Built-in dictionaries <span class="dim">· a field also turns on by itself when the meeting title mentions it</span></div>
   <div class="kamus" id="kamusList"></div>
   <div class="label">Your own names &amp; terms <span class="dim">· one per line, used first</span></div>
-  <textarea id="glossaryText" placeholder="Budi Santoso&#10;PT Maju Jaya&#10;WB Data Center" oninput="countGlossary()"></textarea>
+  <textarea id="glossaryText" placeholder="Budi Santoso&#10;PT Maju Jaya&#10;RUPTL = ruptel, rup tl" oninput="countGlossary()"></textarea>
+  <p class="hint">If a term keeps coming out wrong, write how it was heard after an = sign, e.g. <code>RUPTL = ruptel, rup tl</code>. The transcript is then fixed to your spelling.</p>
   <div class="foot"><span class="grow" id="glossaryCount"></span>
     <button class="btn" onclick="glossary.close()">Cancel</button>
     <button class="btn primary" onclick="saveGlossary()">Save</button></div>
@@ -588,6 +589,8 @@ function showNew() {
         <input type="text" id="title" placeholder="e.g. Weekly sales meeting" value="${esc(keep.title)}"></div></div>
       <div class="row"><label for="lang">Write minutes in</label><div class="ctl">
         <select id="lang"><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></div></div>
+      ${rec ? `<div class="row" id="micRow" style="display:none"><label for="mic">Microphone</label><div class="ctl">
+        <select id="mic"></select></div></div>` : ''}
     </div>
     <p class="hint">People can speak English, Indonesian, or a mix of both.</p>
     <div class="actions">${rec
@@ -596,6 +599,7 @@ function showNew() {
       : `<button class="btn primary large" id="go" disabled onclick="upload()">Create Minutes</button>`}</div>
     <div id="msg" style="margin-top:16px"></div>`);
   document.getElementById('lang').value = keep.lang;
+  if (rec) fillMics();
   checkReady();
   if (!rec) setupDrop();
 }
@@ -625,6 +629,20 @@ function setupDrop() {
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hover'); e.dataTransfer.files[0] && pick(e.dataTransfer.files[0]); };
 }
 
+/* Microphone choice: only the Windows app lists microphones; elsewhere the row stays hidden. */
+async function fillMics() {
+  let d;
+  try { d = await api('/api/recording/devices'); } catch { return; }
+  const row = document.getElementById('micRow'), sel = document.getElementById('mic');
+  if (!row || !sel || !(d.inputs || []).length) return;
+  const saved = localStorage.getItem('notetaker.mic') || '';
+  sel.innerHTML = `<option value="">Default${d.default ? ' (' + esc(d.default) + ')' : ''}</option>` +
+    d.inputs.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  sel.value = d.inputs.includes(saved) ? saved : '';
+  sel.onchange = () => localStorage.setItem('notetaker.mic', sel.value);
+  row.style.display = '';
+}
+
 function showMsg(text) {
   document.getElementById('msg').innerHTML = `<div class="callout err">${icon('warn')}<div class="grow">${esc(text)}</div></div>`;
 }
@@ -634,7 +652,7 @@ async function startRecording() {
   document.getElementById('msg').innerHTML = `<p class="hint">If your computer asks for permission, click Allow.</p>`;
   try {
     const r = await api('/api/recording', json('POST', { title: document.getElementById('title').value || 'Meeting', mode,
-      language: document.getElementById('lang').value }));
+      language: document.getElementById('lang').value, mic: document.getElementById('mic')?.value || '' }));
     current = r.id; showRecording();
   } catch (e) {
     showMsg(e.message);
