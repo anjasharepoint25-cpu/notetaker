@@ -83,7 +83,9 @@ def sample_minutes() -> Minutes:
             )
         ],
         decisions=[Decision(decision="Pakai freelancer", timestamp="00:35")],
-        action_items=[ActionItem(task="Cari freelancer | desain", owner="Budi", due="Rabu")],
+        action_items=[
+            ActionItem(task="Cari freelancer | desain", owner="Budi", due="Rabu")
+        ],
         open_questions=[],
         next_steps=["Rapat lagi Senin depan 10:00"],
     )
@@ -92,7 +94,10 @@ def sample_minutes() -> Minutes:
 def test_minutes_markdown_indonesian() -> None:
     md = minutes_markdown(sample_minutes(), "2026-12-02 09:19", "id", 92 * 60)
     assert md.startswith("# MoM – Rapat Mingguan\n\nTanggal: 2 Desember 2026")
-    assert "- **Tanggal dan waktu:** Rabu, 2 Desember 2026, 09:19–10:51 (sekitar 92 menit)" in md
+    assert (
+        "- **Tanggal dan waktu:** Rabu, 2 Desember 2026, 09:19–10:51 (sekitar 92 menit)"
+        in md
+    )
     assert "- **Peserta:** Rina (pemimpin rapat), Budi" in md
     assert "## Kampanye Q1\n\n- Desain terlambat dua minggu _(00:20)_" in md
     assert "| Cari freelancer / desain | Budi | Rabu |" in md
@@ -103,7 +108,12 @@ def test_minutes_markdown_indonesian() -> None:
 
 
 def test_parse_and_inline() -> None:
-    kinds = [k for k, _ in parse_lines("# T\n\n## H\n- a\ntext\n| A | B |\n| --- | --- |\n| 1 | 2 |")]
+    kinds = [
+        k
+        for k, _ in parse_lines(
+            "# T\n\n## H\n- a\ntext\n| A | B |\n| --- | --- |\n| 1 | 2 |"
+        )
+    ]
     assert kinds == ["h1", "blank", "h2", "bullet", "para", "row", "row"]
     assert inline_runs("**Task** — x _(01:00)_") == [
         ("b", "Task"),
@@ -312,6 +322,7 @@ def test_recording_reports_permission_problem(
 
 def test_title_switches_on_kamus():
     from notetaker import store
+
     assert store.detect_kamus("Rapat anggaran Q1") == ["keuangan"]
     assert store.detect_kamus("Sprint planning aplikasi") == ["it"]
     assert store.detect_kamus("Can we do it?") == []
@@ -321,11 +332,16 @@ def test_title_switches_on_kamus():
 def test_old_recordings_are_cleaned(tmp_path, monkeypatch):
     import os
     import time
+
     from notetaker import store
+
     monkeypatch.setenv("NOTETAKER_HOME", str(tmp_path))
     folder = tmp_path / "meetings" / "20260101-100000-old"
     folder.mkdir(parents=True)
-    store.write_meta("20260101-100000-old", {"id": "20260101-100000-old", "title": "Old", "status": "done"})
+    store.write_meta(
+        "20260101-100000-old",
+        {"id": "20260101-100000-old", "title": "Old", "status": "done"},
+    )
     for name in ("mic.caf", "recording.mp3", "minutes.md", "transcript.txt"):
         (folder / name).write_text("x")
     old = time.time() - 40 * 86400
@@ -333,26 +349,45 @@ def test_old_recordings_are_cleaned(tmp_path, monkeypatch):
     assert store.clean_old_recordings() == 0  # keep forever by default
     store.write_keep_days(30)
     assert store.clean_old_recordings() == 2
-    assert sorted(p.name for p in folder.iterdir()) == ["meta.json", "minutes.md", "transcript.txt"]
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "meta.json",
+        "minutes.md",
+        "transcript.txt",
+    ]
     assert store.read_meta("20260101-100000-old")["audio_removed"] is True
 
 
 def test_speakers_are_assigned_and_renamed(tmp_path, monkeypatch):
     import json
+
     from notetaker import pipeline, speakers, store
     from notetaker.transcribe import Segment, transcript_text
+
     monkeypatch.setenv("NOTETAKER_HOME", str(tmp_path))
-    segs = [Segment(0, 4, "Halo semua", "id"), Segment(5, 8, "Iya halo", "id"), Segment(9, 12, "Lanjut", "id")]
+    segs = [
+        Segment(0, 4, "Halo semua", "id"),
+        Segment(5, 8, "Iya halo", "id"),
+        Segment(9, 12, "Lanjut", "id"),
+    ]
     turns = [(0.0, 4.2, 7), (4.8, 8.1, 3), (8.9, 12.0, 7)]
     assert speakers.assign(segs, turns) == 2
     assert [s.speaker for s in segs] == ["Speaker 1", "Speaker 2", "Speaker 1"]
-    assert transcript_text(segs, {"Speaker 2": "Budi"}).splitlines()[1] == "[00:05] [Budi] Iya halo"
+    assert (
+        transcript_text(segs, {"Speaker 2": "Budi"}).splitlines()[1]
+        == "[00:05] [Budi] Iya halo"
+    )
     one = [Segment(0, 4, "Sendiri", "id")]
     assert speakers.assign(one, [(0.0, 4.0, 0)]) == 0 and one[0].speaker == ""
     mid = "20260101-100000-x"
     (tmp_path / "meetings" / mid).mkdir(parents=True)
     store.write_meta(mid, {"id": mid, "title": "X", "status": "done"})
-    (tmp_path / "meetings" / mid / "transcript.json").write_text(json.dumps([s.to_dict() for s in segs]))
+    (tmp_path / "meetings" / mid / "transcript.json").write_text(
+        json.dumps([s.to_dict() for s in segs])
+    )
     pipeline.rename_speakers(mid, {"Speaker 1": " Ani ", "Speaker 9": "Nobody"})
     assert store.read_meta(mid)["speakers"] == {"Speaker 1": "Ani"}
-    assert (tmp_path / "meetings" / mid / "transcript.txt").read_text().startswith("[00:00] [Ani] Halo semua")
+    assert (
+        (tmp_path / "meetings" / mid / "transcript.txt")
+        .read_text()
+        .startswith("[00:00] [Ani] Halo semua")
+    )

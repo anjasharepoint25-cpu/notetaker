@@ -37,6 +37,8 @@ pub fn write_minutes(id: &str, language: &str) -> Result<(), MinutesError> {
     let meta = store::read_meta(id).map_err(fail)?;
     let folder = store::meeting_dir(id).map_err(fail)?;
     let transcript = fs::read_to_string(folder.join("transcript.txt")).unwrap_or_default();
+    // newly added Names & terms also fix older transcripts when rewriting
+    let transcript = store::term_corrector(&meta).fix(&transcript);
     set(id, &[
         ("status", json!("minutes")),
         ("progress", json!(0.0)),
@@ -122,7 +124,7 @@ fn process(id: &str, tracks: Vec<Track>, language: &str) {
             return Err(MinutesError("Nothing was recorded.".into()));
         }
         let meta = store::read_meta(id).map_err(|e| MinutesError(e.to_string()))?;
-        let glossary = store::combined_glossary(&meta);
+        let glossary = store::speech_glossary(&meta);
         let mut per_track: BTreeMap<String, Vec<Segment>> = BTreeMap::new();
         {
             let _one_at_a_time = TRANSCRIBING.lock().unwrap_or_else(|e| e.into_inner());
@@ -159,7 +161,8 @@ fn process(id: &str, tracks: Vec<Track>, language: &str) {
                 }
             }
         }
-        let segments = transcribe::merge_tracks(per_track.into_values().collect());
+        let mut segments = transcribe::merge_tracks(per_track.into_values().collect());
+        fix_terms(&mut segments, &store::term_corrector(&meta));
         save_transcript(id, &segments).map_err(|e| MinutesError(e.to_string()))?;
         if segments.is_empty() {
             return Err(MinutesError("No speech was found in this recording.".into()));
@@ -170,6 +173,19 @@ fn process(id: &str, tracks: Vec<Track>, language: &str) {
         crate::store::log(&format!("{id}: failed: {}", e.0));
         set(id, &[("status", json!("error")), ("error", json!(e.0))]);
     }
+}
+
+/// Put misheard names and terms right; returns how many lines changed.
+pub fn fix_terms(segments: &mut [Segment], corrector: &crate::terms::Corrector) -> usize {
+    let mut changed = 0;
+    for seg in segments.iter_mut() {
+        let fixed = corrector.fix(&seg.text);
+        if fixed != seg.text {
+            seg.text = fixed;
+            changed += 1;
+        }
+    }
+    changed
 }
 
 pub fn start_processing(id: &str, tracks: Vec<Track>, language: &str) {

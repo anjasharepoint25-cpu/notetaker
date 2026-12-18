@@ -56,6 +56,7 @@ pub fn router() -> Router {
         .route("/api/recording", get(recording_status).post(start_recording))
         .route("/api/recording/stop", post(stop_recording))
         .route("/api/recording/check", get(recording_check))
+        .route("/api/recording/devices", get(recording_devices))
         .route("/api/settings", get(get_settings))
         .route("/api/settings/key", put(put_key))
         .route("/api/settings/engine", put(put_engine))
@@ -227,6 +228,9 @@ struct RecordIn {
     mode: String,
     #[serde(default = "default_language")]
     language: String,
+    /// the microphone to record from (Windows); empty or missing means the default
+    #[serde(default)]
+    mic: Option<String>,
 }
 
 fn default_language() -> String {
@@ -235,7 +239,7 @@ fn default_language() -> String {
 
 async fn start_recording(Json(body): Json<RecordIn>) -> ApiResult<Json<Value>> {
     check_language(&body.language)?;
-    blocking(move || recorder::start(&body.title, &body.mode, &body.language))
+    blocking(move || recorder::start(&body.title, &body.mode, &body.language, body.mic.as_deref()))
         .await
         .map(|id| Json(json!({"id": id})))
         .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))
@@ -251,6 +255,10 @@ async fn stop_recording() -> ApiResult<Json<Value>> {
 
 async fn recording_check() -> Json<Value> {
     Json(blocking(recorder::permission_check).await)
+}
+
+async fn recording_devices() -> Json<Value> {
+    Json(blocking(recorder::devices).await)
 }
 
 fn settings() -> Value {

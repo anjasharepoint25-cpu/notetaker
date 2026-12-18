@@ -8,13 +8,13 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from . import store
+from . import speakers, store
 from .claude_code import generate_minutes_via_claude_code
-from .export import to_docx, to_pdf
-from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
-from . import speakers
 from .deepgram import DeepgramError, transcribe_deepgram
+from .export import to_docx, to_pdf
 from .gemini import GeminiError, transcribe_gemini
+from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
+from .terms import Corrector
 from .transcribe import (
     ProgressFn,
     Segment,
@@ -40,6 +40,8 @@ def write_minutes(meeting_id: str, language: Language) -> None:
     meta = store.read_meta(meeting_id)
     folder = store.meeting_dir(meeting_id)
     transcript = (folder / "transcript.txt").read_text(encoding="utf-8")
+    # newly added Names & terms also fix older transcripts when rewriting
+    transcript = store.term_corrector(meta).fix(transcript)
     store.update_meta(
         meeting_id,
         status="minutes",
@@ -140,7 +142,7 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
                     )
 
                 segs = speech_to_text(
-                    meeting_id, str(path), store.combined_glossary(meta), progress
+                    meeting_id, str(path), store.speech_glossary(meta), progress
                 )
                 for seg in segs:
                     seg.source = label
@@ -159,6 +161,7 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
                         per_track[local], per_track["Online"]
                     )
         segments = merge_tracks(list(per_track.values()))
+        fix_terms(segments, store.term_corrector(meta))
         save_transcript(meeting_id, segments)
         if not segments:
             store.update_meta(
@@ -177,6 +180,17 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
         )
 
 
+def fix_terms(segments: list[Segment], corrector: Corrector) -> int:
+    """Put misheard names and terms right; returns how many lines changed."""
+    changed = 0
+    for seg in segments:
+        fixed = corrector.fix(seg.text)
+        if fixed != seg.text:
+            seg.text = fixed
+            changed += 1
+    return changed
+
+
 def start_processing(meeting_id: str, tracks: list[Track], language: Language) -> None:
     store.update_meta(meeting_id, status="queued", message="Starting…", error=None)
     threading.Thread(
@@ -191,7 +205,9 @@ def save_transcript(meeting_id: str, segments: list[Segment]) -> None:
         encoding="utf-8",
     )
     names = store.read_meta(meeting_id).get("speakers") or {}
-    (folder / "transcript.txt").write_text(transcript_text(segments, names), encoding="utf-8")
+    (folder / "transcript.txt").write_text(
+        transcript_text(segments, names), encoding="utf-8"
+    )
     duration = segments[-1].end if segments else 0.0
     languages = sorted({s.language for s in segments if s.language})
     store.update_meta(meeting_id, duration=duration, languages=languages)
@@ -246,8 +262,13 @@ def rename_speakers(meeting_id: str, names: dict[str, str]) -> None:
     transcript with them (the minutes follow on "Rewrite minutes")."""
     folder = store.meeting_dir(meeting_id)
     data = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))
-    segments = [Segment(**{k: v for k, v in d.items() if k in Segment.__dataclass_fields__}) for d in data]
+    segments = [
+        Segment(**{k: v for k, v in d.items() if k in Segment.__dataclass_fields__})
+        for d in data
+    ]
     labels = {s.speaker for s in segments if s.speaker}
     clean = {k: v.strip()[:60] for k, v in names.items() if k in labels and v.strip()}
     store.update_meta(meeting_id, speakers=clean)
-    (folder / "transcript.txt").write_text(transcript_text(segments, clean), encoding="utf-8")
+    (folder / "transcript.txt").write_text(
+        transcript_text(segments, clean), encoding="utf-8"
+    )
