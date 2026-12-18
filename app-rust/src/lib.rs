@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod capture;
 pub mod deepgram;
 pub mod export;
 pub mod gemini;

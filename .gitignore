@@ -19,3 +19,6 @@ bin/
 .mypy_cache/
 .ruff_cache/
 .claude/
+
+# Windows code signing config, written by the build workflow
+app-rust/signing.json
