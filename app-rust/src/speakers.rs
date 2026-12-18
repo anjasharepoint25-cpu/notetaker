@@ -14,7 +14,7 @@ const SEGMENTATION_URL: &str =
 const EMBEDDING_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx";
 /// Tried on a real quiet Indonesian meeting: 0.7 split one voice in two,
 /// 0.8-0.9 found the two people. Lower = more speakers.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 const CLUSTER_THRESHOLD: f32 = 0.8;
 pub const LABEL: &str = "Speaker";
 
@@ -26,7 +26,7 @@ fn models() -> (PathBuf, PathBuf) {
     )
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn download(url: &str, path: &PathBuf) -> Result<()> {
     if path.exists() {
         return Ok(());
@@ -46,7 +46,7 @@ fn download(url: &str, path: &PathBuf) -> Result<()> {
 }
 
 /// Download the two small models (about 30 MB) the first time.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn ensure_models() -> Result<(PathBuf, PathBuf)> {
     let (segmentation, embedding) = models();
     download(SEGMENTATION_URL, &segmentation)?;
@@ -55,13 +55,13 @@ pub fn ensure_models() -> Result<(PathBuf, PathBuf)> {
 }
 
 /// (start, end, speaker number) for each stretch of speech.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn find_turns(_audio: &[f32]) -> Result<Vec<(f32, f32, i32)>> {
-    Err(anyhow!("telling speakers apart is only built into the Windows version"))
+    Err(anyhow!("telling speakers apart is only built into the Mac and Windows versions"))
 }
 
 /// (start, end, speaker number) for each stretch of speech.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn find_turns(audio: &[f32]) -> Result<Vec<(f32, f32, i32)>> {
     use sherpa_rs_sys as sys;
     use std::ffi::CString;

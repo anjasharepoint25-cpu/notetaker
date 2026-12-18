@@ -355,7 +355,7 @@ pub fn default_model_path() -> std::path::PathBuf {
 
 static CONTEXT: OnceLock<WhisperContext> = OnceLock::new();
 
-fn context() -> Result<&'static WhisperContext> {
+pub fn context() -> Result<&'static WhisperContext> {
     if let Some(ctx) = CONTEXT.get() {
         return Ok(ctx);
     }
@@ -388,23 +388,63 @@ fn threads() -> i32 {
 /// Languages that sound like Indonesian to Whisper count as Indonesian.
 const INDONESIAN_LIKE: &[&str] = &["id", "ms", "jw", "su"];
 
+/// Where whisper.cpp looks for the Core ML encoder of a model: the model's
+/// name without ".bin" and without a "-q8_0"-style suffix, plus
+/// "-encoder.mlmodelc".
+pub fn coreml_encoder_path(model: &Path) -> std::path::PathBuf {
+    let mut stem = model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(pos) = stem.rfind('-') {
+        let b = &stem.as_bytes()[pos..];
+        if b.len() == 5 && b[1] == b'q' && b[3] == b'_' {
+            stem.truncate(pos);
+        }
+    }
+    model.with_file_name(format!("{stem}-encoder.mlmodelc"))
+}
+
+/// True when the encoder runs on the Mac's Neural Engine (Core ML) instead of
+/// the GPU: the Mac build includes Core ML, and the encoder file is there.
+pub fn uses_coreml() -> bool {
+    cfg!(target_os = "macos") && coreml_encoder_path(&default_model_path()).exists()
+}
+
+/// The `audio_ctx` that encodes just enough of an utterance for language
+/// detection: its length rounded up to 5 s steps (0 = the full 30 s).
+fn detect_ctx(samples: usize) -> i32 {
+    let seconds = samples as f32 / SAMPLE_RATE as f32 + 0.5;
+    let secs = ((seconds / 5.0).ceil() * 5.0).clamp(5.0, 30.0);
+    // 50 steps per second (1500 = 30 s); the Mac GPU needs multiples of 64
+    if secs >= 30.0 { 0 } else { (((secs * 50.0) as i32 + 63) / 64) * 64 }
+}
+
+/// The order to detect languages in: utterances of the same rounded length
+/// together. Changing the length costs one extra encode (see `set_ctx`), so
+/// this pays for it at most 6 times instead of up to once per utterance.
+pub fn detection_order(ranges: &[(usize, usize)]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..ranges.len()).collect();
+    order.sort_by_key(|&i| {
+        let c = detect_ctx(ranges[i].1 - ranges[i].0);
+        if c == 0 { i32::MAX } else { c }
+    });
+    order
+}
+
 struct Detector<'a> {
-    state: WhisperState,
+    state: &'a mut WhisperState,
     current_ctx: i32,
-    _ctx: &'a WhisperContext,
+    coreml: bool,
 }
 
 impl<'a> Detector<'a> {
-    fn new(ctx: &'a WhisperContext) -> Result<Self> {
-        Ok(Self { state: ctx.create_state()?, current_ctx: -1, _ctx: ctx })
+    /// `state` must be new or have last run a full 30 s decode (audio_ctx 0).
+    fn new(state: &'a mut WhisperState) -> Self {
+        Self { state, current_ctx: 0, coreml: uses_coreml() }
     }
 
-    /// Encode only as many seconds as needed (rounded up to 5 s steps).
-    fn set_seconds(&mut self, seconds: f32) -> Result<()> {
-        let secs = ((seconds / 5.0).ceil() * 5.0).clamp(5.0, 30.0);
-        // 50 steps per second (1500 = 30 s); the Mac GPU needs multiples of 64
-        let audio_ctx = if secs >= 30.0 { 0 } else { (((secs * 50.0) as i32 + 63) / 64) * 64 };
-        if audio_ctx == self.current_ctx {
+    /// Encode only as much audio as needed. With Core ML the encoder always
+    /// takes 30 s (it has a fixed shape, and is fast anyway), so nothing changes.
+    fn set_ctx(&mut self, audio_ctx: i32) -> Result<()> {
+        if self.coreml || audio_ctx == self.current_ctx {
             return Ok(());
         }
         // whisper.cpp keeps the last audio_ctx in the state; a tiny run sets it
@@ -426,7 +466,7 @@ impl<'a> Detector<'a> {
 
     /// ("en" or "id", confidence 0..1)
     fn detect(&mut self, audio: &[f32]) -> Result<(String, f32)> {
-        self.set_seconds(audio.len() as f32 / SAMPLE_RATE as f32 + 0.5)?;
+        self.set_ctx(detect_ctx(audio.len()))?;
         self.state.pcm_to_mel(audio, threads() as usize)?;
         let (_, probs) = self.state.lang_detect(0, threads() as usize)?;
         let p = |code: &str| {
@@ -437,6 +477,28 @@ impl<'a> Detector<'a> {
         let total = (en + id).max(1e-6);
         Ok(if en >= id { ("en".into(), en / total) } else { ("id".into(), id / total) })
     }
+}
+
+/// ("en" or "id", confidence) for each utterance. `grouped` picks the fast
+/// order (see `detection_order`); the results are the same either way.
+pub fn detect_languages(
+    state: &mut WhisperState,
+    audio: &[f32],
+    ranges: &[(usize, usize)],
+    grouped: bool,
+    progress: Progress,
+) -> Result<Vec<(String, f32)>> {
+    let order = if grouped { detection_order(ranges) } else { (0..ranges.len()).collect() };
+    let mut detector = Detector::new(state);
+    let mut detected = vec![(String::new(), 0.0); ranges.len()];
+    for (n, &i) in order.iter().enumerate() {
+        if n % 5 == 0 {
+            progress(0.3 * n as f32 / ranges.len() as f32, "Recognising the languages…");
+        }
+        let (s, e) = ranges[i];
+        detected[i] = detector.detect(&audio[s..e])?;
+    }
+    Ok(detected)
 }
 
 fn decode(
@@ -573,22 +635,17 @@ pub fn transcribe_samples(audio: &[f32], glossary: &[String], progress: Progress
     let ctx = context()?;
     let prompt = build_prompt(glossary);
 
+    // One state for both steps: with Core ML each state loads its own copy of
+    // the encoder (over 1 GB), and decoding sets audio_ctx back to the full 30 s.
+    let mut state = ctx.create_state()?;
+
     // 1. language of each utterance
-    let mut detector = Detector::new(ctx)?;
-    let mut detected = Vec::with_capacity(ranges.len());
-    for (i, (s, e)) in ranges.iter().enumerate() {
-        if i % 5 == 0 {
-            progress(0.3 * i as f32 / ranges.len() as f32, "Recognising the languages…");
-        }
-        detected.push(detector.detect(&audio[*s..*e])?);
-    }
-    drop(detector);
+    let detected = detect_languages(&mut state, audio, &ranges, true, progress)?;
     let durations: Vec<f32> = ranges.iter().map(|(s, e)| (e - s) as f32 / SAMPLE_RATE as f32).collect();
     let langs = smooth_languages(&detected, &durations);
 
     // 2. write down each same-language window
     let windows = pack_windows(&ranges, &langs);
-    let mut state = ctx.create_state()?;
     let mut segments = vec![];
     let mut k = 0;
     for (i, window) in windows.iter().enumerate() {
@@ -716,6 +773,25 @@ mod tests {
         let r = vec![(0, 16000), (16000, 32000), (32000, 48000)];
         let w = pack_windows(&r, &["id".into(), "en".into(), "en".into()]);
         assert_eq!(w.len(), 2);
+    }
+
+    #[test]
+    fn languages_are_detected_in_few_lengths() {
+        let sec = SAMPLE_RATE;
+        // 2 s, 12 s, 3 s, 40 s, 4 s, 11 s
+        let r = vec![(0, 2 * sec), (0, 12 * sec), (0, 3 * sec), (0, 40 * sec), (0, 4 * sec), (0, 11 * sec)];
+        assert_eq!(detection_order(&r), vec![0, 2, 4, 1, 5, 3]);
+        assert_eq!(detect_ctx(2 * sec), 256); // 5 s, rounded up to a multiple of 64
+        assert_eq!(detect_ctx(40 * sec), 0);
+        assert!(detect_ctx(12 * sec) % 64 == 0);
+    }
+
+    #[test]
+    fn coreml_file_name() {
+        let dir = Path::new("models");
+        let p = |s: &str| coreml_encoder_path(&dir.join(s));
+        assert_eq!(p("ggml-large-v3-turbo-q8_0.bin"), dir.join("ggml-large-v3-turbo-encoder.mlmodelc"));
+        assert_eq!(p("ggml-large-v3-turbo.bin"), dir.join("ggml-large-v3-turbo-encoder.mlmodelc"));
     }
 
     #[test]
