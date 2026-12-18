@@ -8,7 +8,7 @@ import tempfile
 import threading
 import webbrowser
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
@@ -34,10 +34,8 @@ def _cleanup_loop() -> None:
     import time
 
     while True:
-        try:
+        with suppress(OSError):
             store.clean_old_recordings()
-        except OSError:
-            pass
         time.sleep(3600)
 
 
@@ -93,7 +91,10 @@ def email(body: EmailIn) -> dict[str, str]:
 
     text = body.body
     if len(text) > MAILTO_MAX_BODY:
-        text = text[:MAILTO_MAX_BODY] + "\n\n[…] (full minutes: download the Word or PDF file)"
+        text = (
+            text[:MAILTO_MAX_BODY]
+            + "\n\n[…] (full minutes: download the Word or PDF file)"
+        )
     url = f"mailto:?subject={quote(body.subject)}&body={quote(text)}"
     if not webbrowser.open(url):
         raise HTTPException(500, "No mail app was found on this computer")
@@ -114,7 +115,9 @@ def put_keep(body: KeepIn) -> dict[str, int]:
     try:
         store.write_keep_days(body.days)
     except ValueError:
-        raise HTTPException(422, "Please choose 7, 30 or 90 days, or keep forever") from None
+        raise HTTPException(
+            422, "Please choose 7, 30 or 90 days, or keep forever"
+        ) from None
     threading.Thread(target=store.clean_old_recordings, daemon=True).start()
     return {"days": store.read_keep_days()}
 
@@ -199,11 +202,22 @@ def _voices(folder: Path, names: dict[str, str]) -> list[dict[str, Any]]:
         label = seg.get("speaker") or ""
         if not label:
             continue
-        v = found.setdefault(label, {"label": label, "name": names.get(label, ""), "lines": 0, "sample": ""})
+        v = found.setdefault(
+            label,
+            {"label": label, "name": names.get(label, ""), "lines": 0, "sample": ""},
+        )
         v["lines"] += 1
-        if len(seg.get("text", "")) > len(v["sample"]) and len(seg.get("text", "")) < 160:
+        if (
+            len(seg.get("text", "")) > len(v["sample"])
+            and len(seg.get("text", "")) < 160
+        ):
             v["sample"] = seg["text"]
-    return sorted(found.values(), key=lambda v: int(v["label"].split()[-1]) if v["label"].split()[-1].isdigit() else 0)
+    return sorted(
+        found.values(),
+        key=lambda v: (
+            int(v["label"].split()[-1]) if v["label"].split()[-1].isdigit() else 0
+        ),
+    )
 
 
 class SpeakerNames(BaseModel):

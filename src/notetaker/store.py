@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
-from importlib.resources import files
 import os
 import re
 import time
 from datetime import datetime
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
+
+from .terms import Corrector, is_easy, term_of
 
 ID_PATTERN = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9-]{0,40}$")
 
@@ -93,7 +95,9 @@ def search(q: str, limit: int = 50) -> list[dict[str, Any]]:
         for name in ("minutes.md", "transcript.txt"):
             path = folder / name
             if path.exists():
-                snippet = _snippet(path.read_text(encoding="utf-8", errors="replace"), q)
+                snippet = _snippet(
+                    path.read_text(encoding="utf-8", errors="replace"), q
+                )
                 if snippet:
                     break
         if snippet or q.lower() in title.lower():
@@ -276,18 +280,72 @@ def meeting_kamus(meta: dict[str, Any]) -> list[str]:
     return [d["id"] for d in kamus_domains() if d["id"] in ids]
 
 
+def kamus_heard_as(ids: list[str]) -> dict[str, list[str]]:
+    """Known mishearings of the chosen dictionaries' terms."""
+    out: dict[str, list[str]] = {}
+    for d in kamus_domains():
+        if d["id"] in ids:
+            for term, heard in (d.get("heard_as") or {}).items():
+                out.setdefault(term, []).extend(heard)
+    return out
+
+
+def _own_lines(meta: dict[str, Any]) -> list[str]:
+    """The meeting's own Names & Terms lines, then the current ones. A line may
+    teach how a term gets misheard: "RUPTL = ruptel, rup tl"."""
+    lines = (meta.get("glossary") or []) + read_glossary()
+    return [w for w in lines if isinstance(w, str) and w.strip()]
+
+
 def combined_glossary(meta: dict[str, Any]) -> list[str]:
     """The meeting's own terms, then the current Names & Terms, then the chosen
     dictionaries; your own terms always come first."""
-    words = (meta.get("glossary") or []) + read_glossary() + kamus_terms(meeting_kamus(meta))
+    words = [term_of(w) for w in _own_lines(meta)] + kamus_terms(meeting_kamus(meta))
     return list(dict.fromkeys(w for w in words if w.strip()))
+
+
+def speech_glossary(meta: dict[str, Any]) -> list[str]:
+    """The terms in the order the speech model should get them: speech models
+    only read the top of the list, so your own terms come first, then the
+    dictionary terms that are hard to spell (PLN, Tanjung Sauh), and plain
+    words they already know ("deadline", "follow up") last."""
+    own = [term_of(w) for w in _own_lines(meta)]
+    kamus = kamus_terms(meeting_kamus(meta))
+    hard = [t for t in kamus if not is_easy(t)]
+    ordered = own + hard + [t for t in kamus if is_easy(t)]
+    return list(dict.fromkeys(w for w in ordered if w.strip()))
+
+
+def term_corrector(meta: dict[str, Any]) -> Corrector:
+    """Fixes misheard names and terms in this meeting's transcript."""
+    ids = meeting_kamus(meta)
+    return Corrector.from_lines(
+        _own_lines(meta) + kamus_terms(ids), kamus_heard_as(ids)
+    )
 
 
 # Recordings can be deleted some days after the minutes are ready, to save
 # space; the transcript and the minutes are always kept.
 KEEP_DAYS_CHOICES = (0, 7, 30, 90)  # 0 = keep forever
-AUDIO_EXT = {".caf", ".wav", ".m4a", ".mp3", ".mp4", ".mov", ".aac", ".flac", ".ogg", ".opus",
-             ".webm", ".mkv", ".m4v", ".avi", ".wma", ".3gp", ".audio"}
+AUDIO_EXT = {
+    ".caf",
+    ".wav",
+    ".m4a",
+    ".mp3",
+    ".mp4",
+    ".mov",
+    ".aac",
+    ".flac",
+    ".ogg",
+    ".opus",
+    ".webm",
+    ".mkv",
+    ".m4v",
+    ".avi",
+    ".wma",
+    ".3gp",
+    ".audio",
+}
 
 
 def read_keep_days() -> int:
@@ -302,7 +360,9 @@ def write_keep_days(days: int) -> None:
 
 
 def is_recording_file(path: Path) -> bool:
-    return path.is_file() and (path.suffix.lower() in AUDIO_EXT or path.name.startswith("recording."))
+    return path.is_file() and (
+        path.suffix.lower() in AUDIO_EXT or path.name.startswith("recording.")
+    )
 
 
 def clean_old_recordings(now: float | None = None) -> int:

@@ -4,6 +4,8 @@
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use serde_json::{Map, Value};
+use crate::terms::{is_easy, term_of, Corrector};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -163,16 +165,57 @@ pub fn write_glossary(words: &[String]) -> Result<()> {
 /// The meeting's own terms, then the current Names & Terms, then the chosen
 /// dictionaries, without repeats; your own terms always come first.
 pub fn combined_glossary(meta: &Meta) -> Vec<String> {
+    let own = own_lines(meta).iter().map(|l| term_of(l)).collect::<Vec<_>>();
+    unique(own.into_iter().chain(kamus_terms(&meeting_kamus(meta))))
+}
+
+fn unique(words: impl Iterator<Item = String>) -> Vec<String> {
     let mut out: Vec<String> = vec![];
-    let saved = meta.get("glossary").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    let words = saved
-        .iter()
-        .filter_map(|v| v.as_str().map(String::from))
-        .chain(read_glossary())
-        .chain(kamus_terms(&meeting_kamus(meta)));
     for w in words {
         if !w.trim().is_empty() && !out.contains(&w) {
             out.push(w);
+        }
+    }
+    out
+}
+
+/// The meeting's own Names & Terms lines, then the current ones. A line may
+/// teach how a term gets misheard: "RUPTL = ruptel, rup tl".
+fn own_lines(meta: &Meta) -> Vec<String> {
+    let saved = meta.get("glossary").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    saved
+        .iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .chain(read_glossary())
+        .filter(|w| !w.trim().is_empty())
+        .collect()
+}
+
+/// The terms in the order the speech model should get them: speech models
+/// only read the top of the list, so your own terms come first, then the
+/// dictionary terms that are hard to spell (PLN, Tanjung Sauh), and plain
+/// words they already know ("deadline", "follow up") last.
+pub fn speech_glossary(meta: &Meta) -> Vec<String> {
+    let own = own_lines(meta).iter().map(|l| term_of(l)).collect::<Vec<_>>();
+    let kamus = kamus_terms(&meeting_kamus(meta));
+    let (easy, hard): (Vec<String>, Vec<String>) = kamus.into_iter().partition(|t| is_easy(t));
+    unique(own.into_iter().chain(hard).chain(easy))
+}
+
+/// Fixes misheard names and terms in this meeting's transcript.
+pub fn term_corrector(meta: &Meta) -> Corrector {
+    let ids = meeting_kamus(meta);
+    let mut lines = own_lines(meta);
+    lines.extend(kamus_terms(&ids));
+    Corrector::from_lines(&lines, &kamus_heard_as(&ids))
+}
+
+/// Known mishearings of the chosen dictionaries' terms.
+pub fn kamus_heard_as(ids: &[String]) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for d in kamus_domains().into_iter().filter(|d| ids.contains(&d.id)) {
+        for (term, heard) in d.heard_as {
+            out.entry(term).or_default().extend(heard);
         }
     }
     out
@@ -189,6 +232,9 @@ pub struct KamusDomain {
     #[serde(default)]
     pub keywords: Vec<String>,
     pub terms: Vec<String>,
+    /// Ways a term gets misheard; the transcript is fixed to the right spelling.
+    #[serde(default)]
+    pub heard_as: HashMap<String, Vec<String>>,
 }
 
 /// Whole-word match; ALL-CAPS words (IT, PLN) must match exactly, so the

@@ -1,134 +1,106 @@
-# Handoff: Notetaker in Rust (Mac + Windows)
+# Handoff: where Notetaker stands
 
-Paused on 2026-12-02 at the user's request. This note says where the work stands and what is next.
+Last updated 2026-12-17, at version 0.3.1. This note says what exists, what was
+measured, and what is still open. [CHANGELOG.md](CHANGELOG.md) lists what each
+release changed; [docs/PLAN.md](docs/PLAN.md) is the original plan.
 
-## Goal
+## The two apps
 
-Rewrite Notetaker in Rust so it runs on **Mac and Windows**. The plan:
+| | Python app | Rust app |
+|---|---|---|
+| Where | `src/notetaker/` | `app-rust/` |
+| Runs on | Mac (Apple Silicon) | Windows 10/11, and Mac |
+| Window | `Notetaker.app`, built by `macapp/make_app.sh` | Tauri 2 |
+| Speech-to-text on the computer | MLX Whisper | whisper.cpp (`whisper-rs`, Metal on Mac) |
+| Local address | `127.0.0.1:8765` | `127.0.0.1:8777` |
+| Telling speakers apart | yes (`speakers.py`) | Windows only (`speakers.rs`) |
 
-- **Window:** Tauri 2. It shows the existing page (`src/notetaker/static/index.html`) unchanged.
-- **Engine:** Rust, serving the same `/api/...` endpoints as the Python version, so the page needs almost no changes.
-- **Data:** the same `~/Notetaker` folder (meetings, glossary, settings, key), so old meetings still show up.
+Both show the same page (`src/notetaker/static/index.html`), serve the same
+`/api/...` endpoints, and keep their data in the same `~/Notetaker` folder
+(meetings, glossary, settings, keys, models), so meetings made by one show up in
+the other. The Python app is still the main Mac version. Both can also send the
+recording to Google Gemini or Deepgram for speech-to-text (since 0.3.0).
 
-The Python app keeps working and stays the one the user uses: `~/Applications/Notetaker.app`, built by `macapp/make_app.sh`.
+## Checks
 
-## Done so far (in `app-rust/`)
+- **Python:** `pytest`, `ruff check .`, `ruff format --check .` and `mypy src`.
+  GitHub runs them on every pull request and every push to `main`
+  (`.github/workflows/python.yml`).
+- **Rust:** `cargo test --release --lib` in `app-rust/`. GitHub runs it on a
+  Windows machine and then builds the installer, whenever `app-rust/` or the page
+  changes (`.github/workflows/windows.yml`). The Rust tests do not run on Mac or
+  Linux in CI.
 
-- **Tools installed** (the user approved this):
-  - Rust 1.100 through Homebrew's `rustup`. Put `/opt/homebrew/opt/rustup/bin` on PATH before using `cargo`.
-  - CMake, through Homebrew.
-- **Speech model** (the user approved this):
-  - Downloaded `~/Notetaker/models/ggml-large-v3-turbo-q5_0.bin` (574 MB).
-  - The old, unused `whisper-large-v3-mlx` cache was deleted. It was only 20 KB (an incomplete download), so it freed no space. About 14 GB was free at the time.
-- **`Cargo.toml`** declares these dependencies; they are fetched, and not every one compiles yet:
-  - Tauri 2.13, axum 0.8, whisper-rs 0.15.1 (with Metal on Mac)
-  - symphonia 0.5.5 (includes CAF), rubato 0.16
-  - cpal 0.16, hound, reqwest, docx-rs, genpdf, arboard, window-vibrancy, strsim
-- **Config and icons:** `tauri.conf.json`, `build.rs`, and `icons/` (png, icns, ico) are made.
-- **`src/store.rs`:** a port of `store.py`, with the same folder layout and files.
-- **`src/audio.rs`:** decodes any file to 16 kHz mono with symphonia and resamples with rubato. It falls back to ffmpeg when it is installed.
-- **`src/transcribe.rs`:** a full port of the transcription pipeline:
-  - cut audio at pauses → detect the language per utterance → smooth the languages → pack same-language windows of about 30 s → decode each window with the language fixed → split into sentences → filter invented phrases and loops → remove echo → merge tracks.
-  - Language detection uses only as much audio as needed. `whisper.cpp` keeps the last `audio_ctx` in the state, so a tiny run sets it. `audio_ctx` must be a multiple of 64, or Metal fails an assert. Each utterance only picks between English and Indonesian; "ms", "jw" and "su" count as Indonesian.
-  - The 5 unit tests pass: `cargo test --release --lib`.
-- **Two developer tools** in `src/bin/`:
-  - `try_transcribe`: run `try_transcribe <file> [glossary words…]`.
-  - `bench`: times the encoder.
+## How the Rust version is built
 
-## Results so far
+- **`store.rs`:** a port of `store.py`, with the same folder layout and files.
+- **`audio.rs`:** decodes any file to 16 kHz mono with symphonia and resamples
+  with rubato. It falls back to ffmpeg when it is installed.
+- **`transcribe.rs`:** a port of the transcription pipeline: cut audio at pauses →
+  detect the language per utterance → smooth the languages → pack same-language
+  windows of about 30 s → decode each window with the language fixed → split into
+  sentences → filter invented phrases and loops → remove echo → merge tracks.
+  - Language detection uses only as much audio as needed. `whisper.cpp` keeps the
+    last `audio_ctx` in the state, so a tiny run sets it. `audio_ctx` must be a
+    multiple of 64, or Metal fails an assert.
+  - Each utterance only picks between English and Indonesian; "ms", "jw" and "su"
+    count as Indonesian.
+- **`minutes.rs`:** the Claude Code and API key engines. The API key engine is a
+  raw HTTP POST to `/v1/messages`, because there is no official Rust SDK.
+- **`export.rs`:** Word export with docx-rs and PDF export with genpdf.
+- **`gemini.rs`, `deepgram.rs`:** speech-to-text in the cloud.
+- **`recorder.rs`:** on Mac, the Swift recorder (the only way to record system
+  sound there). On Windows, cpal for the microphone plus WASAPI loopback for the
+  call sound.
+- **`server.rs`, `pipeline.rs`:** the same endpoints as `app.py`, plus
+  `/api/clipboard`. One transcription runs at a time.
+- **`main.rs`:** the Tauri window.
+- **`make_mac_app.sh`:** builds `Notetaker Rust.app` on a Mac without tauri-cli.
 
-- **Accuracy:** on `meeting2.m4a`, the 82 s practice meeting, the result is as good as the Python version. Every English and Indonesian line comes out as spoken.
-- **Speed:** slower than Python on this M1 with 8 GB, which was heavily loaded by OneDrive:
+Page changes made for the Rust app: in-page `ask()`/`say()` dialogs replace
+`confirm()`/`alert()`; `copyText()` falls back to `/api/clipboard`; the page
+detects `window.__NOTETAKER_APP__` (adds the `tauri mac|win` classes); a
+`#dragbar` strip moves the window.
+
+The speech model is `ggml-large-v3-turbo-q8_0.bin` (about 870 MB), downloaded to
+`~/Notetaker/models` on first start. `NOTETAKER_MODEL` overrides the model path.
+
+## Measured on the Mac (2026-12-02)
+
+On an 82 s practice meeting, on an M1 with 8 GB that was busy with other work:
+
+- **Accuracy:** the Rust version is as good as the Python version. Every English
+  and Indonesian line comes out as spoken.
+- **Speed:** the Rust version is slower.
 
   | Version | Time for the 82 s meeting |
   |---|---|
-  | Rust | ~102–110 s |
   | Python / MLX | ~63 s |
+  | Rust, q8_0 model | ~95 s |
+  | Rust, f16 model | ~93 s |
+  | Rust, q5_0 model | ~102–110 s |
 
-  The cause is measured: one 30 s encode takes **7.4 s** on Metal with the q5_0 model. Fewer threads, greedy decoding and flash-attention did not change it.
+  One 30 s encode took 7.4 s on Metal with the q5_0 model. Fewer threads, greedy
+  decoding and flash-attention did not change it. q8_0 and f16 give identical
+  text, slightly better than q5_0, so **q8_0 is the default**.
+- The whole flow (upload → transcript → minutes with Claude Code → Word/PDF) took
+  133 s for that meeting in the Rust app.
 
-## Update (continued 2026-12-02)
+## Still open
 
-Written and compiling:
+- **Speed on Mac:** Rust is about 1.5 times slower than Python/MLX. The next idea
+  is a Core ML encoder (`whisper-rs` has a `coreml` feature; it needs the
+  `-encoder.mlmodelc` file). Measure when the Mac is idle.
+- **Speakers in the Rust app on Mac:** not there, because the Mac package of
+  sherpa-onnx is 366 MB.
+- **Windows recording is new.** Long recordings were fixed in 0.3.1; it needs
+  more testing with real meetings.
+- **The Windows installer is not signed,** so Windows shows a SmartScreen warning.
+- **PDF size:** about 3 MB from the Rust app, because genpdf embeds whole fonts.
+- **Quitting while a meeting is processing** does not ask first in the Rust app.
+- **Recording in the Rust app on Mac** has not been tested with a real meeting.
 
-- `minutes.rs`: Claude Code and API key engines.
-- `export.rs`: Word and PDF export.
-- `pipeline.rs`: processing.
-- `recorder.rs`:
-  - Mac: the Swift recorder.
-  - Windows: cpal + WASAPI loopback. This code is untested.
-- `server.rs`: the same endpoints on port 8777, plus `/api/clipboard`.
-- `main.rs`: the Tauri window.
-
-Page changes:
-
-- In-page `ask()`/`say()` dialogs replace `confirm()`/`alert()`.
-- `copyText()` falls back to `/api/clipboard`.
-- Detects `window.__NOTETAKER_APP__` (adds the `tauri mac|win` classes).
-- Adds a `#dragbar` strip for moving the window.
-
-`app-rust/make_mac_app.sh` builds `~/Applications/Notetaker Rust.app` without tauri-cli.
-
-Tested on Mac:
-
-- The upload → transcript → minutes (Claude Code) → Word/PDF flow works end to end: 133 s for meeting2, including the minutes.
-- The window opens with the right look. The delete dialog works.
-
-Model choice:
-
-| Model | Time for meeting2 |
-|---|---|
-| q5_0 | 107 s |
-| q8_0 | 95 s |
-| f16 | 93 s |
-
-q8_0 and f16 give identical text, slightly better than q5_0. **q8_0 is now the default.** The q5_0 and f16 files were deleted. `NOTETAKER_MODEL` overrides the model path.
-
-Still to do:
-
-- Speed: Python/MLX takes 63 s, against about 95 s for Rust. A Core ML encoder is the next idea.
-- The PDF is about 3 MB because genpdf embeds the whole fonts.
-- Recording in the Rust app has not been tested with a real meeting.
-- Ask before quitting while a meeting is processing.
-- Build and test on Windows (needs a Windows PC or CI).
-
-## Next steps (original list; 2–7 are now done, see above)
-
-1. **Speed.** Try these and keep the fastest that stays accurate:
-   - The f16 turbo model `ggml-large-v3-turbo.bin` (~1.6 GB). Quantized q5_0 can be slower on Metal. Ask before downloading it.
-   - The Core ML encoder (`whisper-rs` has a `coreml` feature; it needs the `-encoder.mlmodelc` file).
-   - Run `bench` when the Mac is idle.
-2. **`minutes.rs`:**
-   - Port the prompt, schema and markdown from `minutes.py`.
-   - Claude Code engine: same `claude -p` arguments as `claude_code.py`.
-   - API key engine: raw HTTP POST to `/v1/messages`.
-     - Headers: `anthropic-version: 2026-10-21` and `x-api-key`.
-     - Body: `model: claude-opus-5-5`, `output_config: { effort: "high", format: { type: "json_schema", schema } }`.
-     - Read the `text` block of the response. There is no official Rust SDK, so raw HTTP is the documented way.
-3. **`export.rs`:** Word export with docx-rs and PDF export with genpdf. Use Arial from macOS or `C:\Windows\Fonts\arial.ttf` on Windows.
-4. **`pipeline.rs` and `server.rs`:**
-   - Same endpoints as `app.py`, on port 8777 so it doesn't clash with the Python app on 8765.
-   - Run one transcription at a time.
-   - On start, mark meetings that were still busy as errors.
-5. **`recorder.rs`:**
-   - Mac: keep using the Swift recorder `bin/notetaker-recorder`, the only way to record system sound there.
-   - Windows: cpal microphone plus WASAPI loopback (an input stream on the output device), written to WAV with hound, with the same level and warning events.
-6. **`main.rs`:**
-   - A Tauri window that loads `http://127.0.0.1:8777`.
-   - Mac: overlay title bar and sidebar vibrancy. Windows: Mica.
-   - An init script adds the `app` class to the page (it currently checks `window.webkit.messageHandlers.copy`).
-   - Set `drag_drop_enabled(false)` so file drops reach the page.
-   - Handle downloads with `on_download`.
-7. **Page changes:**
-   - Replace `confirm()` and `alert()` with in-page sheets, because they may not work in Tauri's webview.
-   - Make Copy fall back to a backend `/api/clipboard` (using arboard).
-8. **Windows build:** needs a Windows PC (or CI) to build and test, especially recording. Ask the user what they have.
-
-## Where things are
-
-- Work happens in the worktree `.claude/worktrees/hybrid-meeting-notetaker-plan-1835de/`. Files are copied with rsync to the main folder `~/Notetaker Apps /`. The git repo is the home folder, so don't use git there.
-- Test recordings are in the session scratchpad (`sample/meeting2.m4a`, `usertest/mic.caf`). They may be gone after a restart; ask the user for a recording if so.
-- `app-rust/target/` is the build folder (1.3 GB). It is safe to delete, and Cargo rebuilds it.
+The last three were noted on 2026-12-02 and have not been checked again since.
 
 ## Kamus bawaan (3 Des 2026)
 - `src/notetaker/static/kamus.json`: 4 bidang (energi, keuangan, it, kantor). Dipakai Python & Rust (include_str!).

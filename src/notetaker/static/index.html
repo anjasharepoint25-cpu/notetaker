@@ -343,7 +343,8 @@
   <div class="label">Built-in dictionaries <span class="dim">· a field also turns on by itself when the meeting title mentions it</span></div>
   <div class="kamus" id="kamusList"></div>
   <div class="label">Your own names &amp; terms <span class="dim">· one per line, used first</span></div>
-  <textarea id="glossaryText" placeholder="Budi Santoso&#10;PT Maju Jaya&#10;WB Data Center" oninput="countGlossary()"></textarea>
+  <textarea id="glossaryText" placeholder="Budi Santoso&#10;PT Maju Jaya&#10;RUPTL = ruptel, rup tl" oninput="countGlossary()"></textarea>
+  <p class="hint">If a term keeps coming out wrong, write how it was heard after an = sign, e.g. <code>RUPTL = ruptel, rup tl</code>. The transcript is then fixed to your spelling.</p>
   <div class="foot"><span class="grow" id="glossaryCount"></span>
     <button class="btn" onclick="glossary.close()">Cancel</button>
     <button class="btn primary" onclick="saveGlossary()">Save</button></div>
