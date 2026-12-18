@@ -1,5 +1,5 @@
 {
- "_note": "Built-in dictionaries for Names & Terms. Most-used terms first: the speech model only takes the top of the list; Claude gets all of it. A field also switches on by itself for one meeting when its title contains one of its keywords or terms (ALL-CAPS ones must match exactly).",
+ "_note": "Built-in dictionaries for Names & Terms. Most-used terms first: the speech model only takes the top of the list; Claude gets all of it. A field also switches on by itself for one meeting when its title contains one of its keywords or terms (ALL-CAPS ones must match exactly). \"heard_as\" lists ways a term gets misheard; the transcript is fixed to the right spelling.",
  "domains": [
   {
    "id": "energi",
@@ -124,8 +124,75 @@
     "World Bank",
     "IFC",
     "JICA",
-    "KfW"
-   ]
+    "KfW",
+    "PLTN",
+    "SKK Migas",
+    "BPH Migas",
+    "migas",
+    "DMO",
+    "HBA",
+    "PJBL",
+    "PJBG",
+    "take or pay",
+    "feed-in tariff",
+    "REC",
+    "power wheeling",
+    "SAIDI",
+    "SAIFI",
+    "susut jaringan",
+    "IUPTLU",
+    "wilus",
+    "bauran energi",
+    "PLN UID",
+    "PLN UIP",
+    "PLN UIW",
+    "SPKLU",
+    "kendaraan listrik",
+    "biodiesel",
+    "B40",
+    "green hydrogen",
+    "Kepri",
+    "Rempang",
+    "Galang",
+    "Natuna",
+    "Sumbagut",
+    "Sumbagsel",
+    "APLSI",
+    "METI"
+   ],
+   "heard_as": {
+    "RUPTL": [
+     "ruptel",
+     "ruptle",
+     "rup tel",
+     "rupe tel"
+    ],
+    "Jawa-Bali": [
+     "jawa bali"
+    ],
+    "co-firing": [
+     "cofiring",
+     "co firing"
+    ],
+    "DIgSILENT": [
+     "dig silent",
+     "digsilent"
+    ],
+    "PowerFactory": [
+     "power factory"
+    ],
+    "PSS/E": [
+     "PSSE",
+     "PSS E"
+    ],
+    "hyperscaler": [
+     "hyper scaler"
+    ],
+    "B40": [
+     "B 40",
+     "be empat puluh"
+    ]
+   }
   },
   {
    "id": "keuangan",
@@ -223,8 +290,27 @@
     "IPO",
     "right issue",
     "obligasi",
-    "sukuk"
-   ]
+    "sukuk",
+    "PSAK",
+    "IFRS",
+    "laba rugi",
+    "neraca",
+    "arus kas",
+    "piutang",
+    "utang",
+    "amortisasi",
+    "depresiasi",
+    "PMN",
+    "KUR",
+    "SBN",
+    "LPS"
+   ],
+   "heard_as": {
+    "e-procurement": [
+     "e procurement",
+     "eprocurement"
+    ]
+   }
   },
   {
    "id": "it",
@@ -311,8 +397,128 @@
     "aplikasi",
     "mobile app",
     "Android",
-    "iOS"
-   ]
+    "iOS",
+    "GitLab",
+    "Notion",
+    "Figma",
+    "Postman",
+    "PostgreSQL",
+    "MySQL",
+    "MongoDB",
+    "Redis",
+    "Linux",
+    "Windows",
+    "macOS",
+    "Gemini",
+    "Deepgram",
+    "Whisper",
+    "OCR",
+    "IoT",
+    "SCADA",
+    "data warehouse",
+    "ETL"
+   ],
+   "heard_as": {
+    "ChatGPT": [
+     "chat GPT",
+     "chat gpt",
+     "cet GPT"
+    ],
+    "GitHub": [
+     "git hub"
+    ],
+    "GitLab": [
+     "git lab"
+    ],
+    "CI/CD": [
+     "CI CD",
+     "ci cd"
+    ]
+   }
+  },
+  {
+   "id": "pemerintahan",
+   "label": "Pemerintahan & Regulasi",
+   "keywords": [
+    "pemerintah",
+    "pemerintahan",
+    "kementerian",
+    "regulasi",
+    "regulation",
+    "peraturan",
+    "kebijakan",
+    "policy",
+    "perizinan",
+    "izin",
+    "DPR",
+    "pemda",
+    "pemprov",
+    "pemkot",
+    "pemkab",
+    "anggaran negara"
+   ],
+   "terms": [
+    "Perpres",
+    "Permen",
+    "Kepmen",
+    "PP",
+    "UU",
+    "Perda",
+    "Pergub",
+    "Keppres",
+    "Inpres",
+    "Kemenkeu",
+    "Bappenas",
+    "Kementerian ESDM",
+    "Kemenko Perekonomian",
+    "Kementerian BUMN",
+    "KLHK",
+    "BKPM",
+    "OSS",
+    "NIB",
+    "AMDAL",
+    "UKL-UPL",
+    "PBG",
+    "KKPR",
+    "RTRW",
+    "DPR",
+    "DPRD",
+    "Komisi XII",
+    "BP Batam",
+    "KPBPB",
+    "KEK",
+    "PSN",
+    "Pemprov",
+    "Pemkot",
+    "Pemkab",
+    "Gubernur",
+    "Wali Kota",
+    "Bupati",
+    "Sekda",
+    "Kadis",
+    "Dirjen",
+    "Kasubdit",
+    "Plt",
+    "Plh",
+    "Inspektorat",
+    "KPK",
+    "juknis",
+    "juklak",
+    "PNBP",
+    "DIPA",
+    "Renstra",
+    "RPJMN",
+    "RPJPN",
+    "Musrenbang",
+    "Sekjen",
+    "Menteri",
+    "Wamen"
+   ],
+   "heard_as": {
+    "UKL-UPL": [
+     "UKL UPL"
+    ]
+   }
   },
   {
    "id": "kantor",
