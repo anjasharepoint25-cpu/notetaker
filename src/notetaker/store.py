@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-from importlib.resources import files
 import os
 import re
 import time
 from datetime import datetime
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -93,7 +93,9 @@ def search(q: str, limit: int = 50) -> list[dict[str, Any]]:
         for name in ("minutes.md", "transcript.txt"):
             path = folder / name
             if path.exists():
-                snippet = _snippet(path.read_text(encoding="utf-8", errors="replace"), q)
+                snippet = _snippet(
+                    path.read_text(encoding="utf-8", errors="replace"), q
+                )
                 if snippet:
                     break
         if snippet or q.lower() in title.lower():
@@ -279,15 +281,36 @@ def meeting_kamus(meta: dict[str, Any]) -> list[str]:
 def combined_glossary(meta: dict[str, Any]) -> list[str]:
     """The meeting's own terms, then the current Names & Terms, then the chosen
     dictionaries; your own terms always come first."""
-    words = (meta.get("glossary") or []) + read_glossary() + kamus_terms(meeting_kamus(meta))
+    words = (
+        (meta.get("glossary") or [])
+        + read_glossary()
+        + kamus_terms(meeting_kamus(meta))
+    )
     return list(dict.fromkeys(w for w in words if w.strip()))
 
 
 # Recordings can be deleted some days after the minutes are ready, to save
 # space; the transcript and the minutes are always kept.
 KEEP_DAYS_CHOICES = (0, 7, 30, 90)  # 0 = keep forever
-AUDIO_EXT = {".caf", ".wav", ".m4a", ".mp3", ".mp4", ".mov", ".aac", ".flac", ".ogg", ".opus",
-             ".webm", ".mkv", ".m4v", ".avi", ".wma", ".3gp", ".audio"}
+AUDIO_EXT = {
+    ".caf",
+    ".wav",
+    ".m4a",
+    ".mp3",
+    ".mp4",
+    ".mov",
+    ".aac",
+    ".flac",
+    ".ogg",
+    ".opus",
+    ".webm",
+    ".mkv",
+    ".m4v",
+    ".avi",
+    ".wma",
+    ".3gp",
+    ".audio",
+}
 
 
 def read_keep_days() -> int:
@@ -302,7 +325,9 @@ def write_keep_days(days: int) -> None:
 
 
 def is_recording_file(path: Path) -> bool:
-    return path.is_file() and (path.suffix.lower() in AUDIO_EXT or path.name.startswith("recording."))
+    return path.is_file() and (
+        path.suffix.lower() in AUDIO_EXT or path.name.startswith("recording.")
+    )
 
 
 def clean_old_recordings(now: float | None = None) -> int:

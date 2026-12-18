@@ -284,7 +284,7 @@ class _Engine:
         mel = log_mel_spectrogram(audio, n_mels=self.model.dims.n_mels)
         mel = pad_or_trim(mel, frames, axis=-2).astype(self.mx.float16)[None]
         enc = self.model.encoder
-        gelu = nn.gelu  # type: ignore[attr-defined]
+        gelu = nn.gelu  # type: ignore[attr-defined, unused-ignore]
         x = gelu(enc.conv1(mel))
         x = gelu(enc.conv2(x))
         x = x + enc._positional_embedding[: x.shape[1]]
@@ -446,7 +446,9 @@ def format_time(seconds: float) -> str:
     return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
-def transcript_text(segments: list[Segment], names: dict[str, str] | None = None) -> str:
+def transcript_text(
+    segments: list[Segment], names: dict[str, str] | None = None
+) -> str:
     """Plain-text transcript with timestamps, one line per segment. The tag is
     the speaker (with the user's name for them, if any), else the track."""
     names = names or {}
@@ -455,7 +457,9 @@ def transcript_text(segments: list[Segment], names: dict[str, str] | None = None
         who = (names.get(seg.speaker) or "").strip() or seg.speaker or seg.source
         return f"[{who}] " if who else ""
 
-    return "\n".join(f"[{format_time(seg.start)}] {tag(seg)}{seg.text}" for seg in segments)
+    return "\n".join(
+        f"[{format_time(seg.start)}] {tag(seg)}{seg.text}" for seg in segments
+    )
 
 
 def _words(text: str) -> str:

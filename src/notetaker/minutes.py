@@ -321,7 +321,10 @@ def minutes_markdown(
     lines += bullets([f"{d.decision}{_stamp(d.timestamp)}" for d in m.decisions])
     lines += ["", f"## {t['actions']}", ""]
     if m.action_items:
-        lines += [f"| {t['action']} | {t['owner']} | {t['due']} |", "| --- | --- | --- |"]
+        lines += [
+            f"| {t['action']} | {t['owner']} | {t['due']} |",
+            "| --- | --- | --- |",
+        ]
         lines += [
             f"| {_cell(a.task)} | {_cell(a.owner)} | {_cell(a.due)} |"
             for a in m.action_items

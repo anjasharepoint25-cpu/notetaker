@@ -8,8 +8,7 @@ Thanks for your interest in contributing to Notetaker.
 python -m venv .venv
 source .venv/bin/activate
 
-pip install -r requirements-dev.txt
-pip install -e .
+pip install -e ".[dev]"
 ```
 
 ## Quality Checks
@@ -19,8 +18,11 @@ Before opening a pull request, run:
 ```bash
 pytest
 ruff check .
+ruff format --check .
 mypy src
 ```
+
+GitHub runs the same checks on every pull request.
 
 ## Pull Requests
 
