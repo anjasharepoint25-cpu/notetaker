@@ -40,8 +40,7 @@ def _response(words: list[tuple[str, float, float]]) -> dict[str, Any]:
 
 def test_query_asks_for_indonesian_and_english_with_terms() -> None:
     q = urllib.parse.parse_qs(deepgram.query(["RUPTL", "PLTU Batam", " "]))
-    assert q["model"] == ["nova-3"] and q["language"] == ["multi"]
-    assert q["language_hint"] == ["id", "en"]
+    assert q["model"] == ["nova-3"] and q["language"] == ["id"]
     assert q["keyterm"] == ["RUPTL", "PLTU Batam"]
 
 
@@ -66,14 +65,34 @@ def test_transcribe_deepgram_sends_each_piece(monkeypatch: pytest.MonkeyPatch) -
     def fake_urlopen(request: Any, timeout: float) -> Any:
         sent.append(request.full_url)
         assert request.headers["Authorization"] == "Token key"
-        body = json.dumps(_response([("Halo", 0.2, 0.5), ("semua.", 0.5, 1.0)]))
+        body = json.dumps(_response([("Halo", 0.2, 0.5), ("RUPTLENG.", 0.5, 1.0)]))
         return io.BytesIO(body.encode())
 
     monkeypatch.setattr(deepgram.urllib.request, "urlopen", fake_urlopen)
     segs = deepgram.transcribe_deepgram("x.wav", "key", ["RUPTL"])
     assert len(sent) == 2 and all("keyterm=RUPTL" in u for u in sent)
-    assert [s.text for s in segs] == ["Halo semua.", "Halo semua."]
+    assert [s.text for s in segs] == ["Halo RUPTL.", "Halo RUPTL."]
     assert segs[0].start == 0.2 and segs[1].start > 3.0
+
+
+def test_acronyms_with_extra_letters_are_set_back() -> None:
+    cases = {
+        "RUPTLENG": "RUPTL",
+        "RUPTLENG,": "RUPTL,",
+        "PLTGU": "PLTGU",  # a term of its own, not PLTG + U
+        "PLTGUX": "PLTGU",
+        "PLNNYA": "PLN-nya",
+        "COD.": "COD.",
+        "RUPTLNYAX": "RUPTLNYAX",  # 4 letters more: left alone
+        "Rupiah": "Rupiah",
+        "OK": "OK",
+        "PLN-nya": "PLN-nya",
+        "MOU": "MOU",
+    }
+    words = [{"text": t, "start": 0.0, "end": 0.1} for t in cases]
+    glossary = ["RUPTL", "PLTG", "PLTGU", "PLN", "COD", "MoM", "OK", "PLTU Batam"]
+    deepgram.snap_acronyms(words, glossary)
+    assert [w["text"] for w in words] == list(cases.values())
 
 
 def test_deepgram_errors_are_plain(

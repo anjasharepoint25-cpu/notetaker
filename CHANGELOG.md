@@ -39,6 +39,9 @@ All notable changes to this project will be documented in this file.
   length are done together, so the speech model changes its input size at
   most 6 times instead of once for almost every utterance. The text is the
   same as before.
+- Deepgram now uses its Indonesian mode instead of the mixed-language one. On
+  a test meeting it split sentences properly and heard more words right,
+  while English words in between still came through.
 
 ### Fixed
 
@@ -57,6 +60,8 @@ All notable changes to this project will be documented in this file.
   privacy settings) is reported during the meeting.
 - Windows: microphones in less common sound formats (24- or 32-bit, 8-bit) can
   record.
+- In Deepgram's Indonesian mode, ALL-CAPS terms from Names & terms that come
+  back with extra letters ("RUPTLENG") are set back to the term ("RUPTL").
 
 ## [0.3.1] - 2026-12-08
 
