@@ -64,6 +64,7 @@ pub fn router() -> Router {
         .route("/api/settings/gemini-key", put(put_gemini_key))
         .route("/api/settings/deepgram-key", put(put_deepgram_key))
         .route("/api/settings/elevenlabs-key", put(put_elevenlabs_key))
+        .route("/api/settings/groq-key", put(put_groq_key))
         .route("/api/glossary", get(get_glossary).put(put_glossary))
         .route("/api/kamus", put(put_kamus))
         .route("/api/search", get(search))
@@ -273,6 +274,7 @@ fn settings() -> Value {
         "has_gemini_key": !store::read_gemini_key().is_empty(),
         "has_deepgram_key": !store::read_deepgram_key().is_empty(),
         "has_elevenlabs_key": !store::read_elevenlabs_key().is_empty(),
+        "has_groq_key": !store::read_groq_key().is_empty(),
     })
 }
 
@@ -360,6 +362,20 @@ async fn put_elevenlabs_key(Json(body): Json<KeyIn>) -> ApiResult<Json<Value>> {
         store::write_elevenlabs_key(&body.key).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         if store::read_transcriber() == "local" {
             let _ = store::write_transcriber("elevenlabs");
+        }
+        Ok(Json(settings()))
+    })
+    .await
+}
+
+async fn put_groq_key(Json(body): Json<KeyIn>) -> ApiResult<Json<Value>> {
+    if body.key.trim().is_empty() {
+        return Err(err(StatusCode::BAD_REQUEST, "Please paste a key"));
+    }
+    blocking(move || {
+        store::write_groq_key(&body.key).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if store::read_transcriber() == "local" {
+            let _ = store::write_transcriber("groq");
         }
         Ok(Json(settings()))
     })

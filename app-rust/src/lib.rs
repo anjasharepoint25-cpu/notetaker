@@ -4,6 +4,7 @@ pub mod deepgram;
 pub mod elevenlabs;
 pub mod export;
 pub mod gemini;
+pub mod groq;
 pub mod minutes;
 pub mod pipeline;
 pub mod recorder;

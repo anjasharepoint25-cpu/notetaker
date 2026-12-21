@@ -12,6 +12,11 @@ All notable changes to this project will be documented in this file.
   speakers apart itself, so the recording goes in one piece. Misheard terms
   are fixed afterwards as for the other transcribers. With Gemini chosen and
   no Deepgram key saved, ElevenLabs takes over when Gemini fails.
+- Groq (Whisper large-v3) as a speech-to-text choice, on both apps. Free key,
+  very fast; pieces of 10 minutes in Indonesian with Names & terms as a
+  spelling hint. When the free hourly limit (30 minutes of audio) is reached,
+  Notetaker waits as long as Groq asks and carries on. Speakers are told apart
+  on the computer as with Whisper.
 - Misheard names and terms are fixed in the transcript before the minutes are
   written, on Mac (Python) and Windows/Mac (Rust), for every transcriber:
   spelled-out acronyms ("R U P T L", "er u pe te el" -> RUPTL), a term with

@@ -46,10 +46,15 @@ Meetings are saved in `~/Notetaker/meetings/`.
   to Text allowed). The free plan covers a few hours of audio a month. The
   whole recording goes in one piece and ElevenLabs tells the speakers apart
   itself. With Gemini chosen and no Deepgram key, ElevenLabs is the backup.
+- **Groq (Whisper large-v3)**: paste a Groq key (from
+  [console.groq.com](https://console.groq.com) → API Keys). Free, and very
+  fast; the free plan covers 30 minutes of audio an hour and 2 hours a day, so
+  for a longer meeting Notetaker waits for the hourly limit to reset. Names &
+  terms go along as a spelling hint; speakers are told apart on your computer.
 
 The recording is then sent to Google or Deepgram, in pieces of up to 25
 minutes; telling voices apart still happens on your computer (except with
-ElevenLabs). Names & terms go
+ElevenLabs); Groq gets pieces of up to 10 minutes. Names & terms go
 to Deepgram and ElevenLabs as key terms; Gemini can't use them together with timings, but
 Claude still uses them when writing the minutes. Choose **On this computer**
 for meetings that must stay private. On the Mac, after updating Notetaker,

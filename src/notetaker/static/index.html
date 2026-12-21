@@ -388,6 +388,14 @@
     <p class="hint" style="margin-left:30px">Get one at elevenlabs.io → Developers → API Keys, with Speech to Text allowed.
       The free plan covers a few hours of audio a month.</p>
   </div>
+  <label class="choice"><input type="radio" name="transcriber" value="groq" onchange="setTranscriber(this.value)">
+    <span><strong>Groq (Whisper large-v3)</strong><span class="hint" id="groqState"></span></span></label>
+  <div id="groqBox">
+    <div class="key-box"><input type="password" id="groqText" placeholder="Paste your Groq key (gsk_…)" autocomplete="off">
+      <button class="btn primary" onclick="saveCloudKey('groq')">Save</button></div>
+    <p class="hint" style="margin-left:30px">Get one at console.groq.com → API Keys. The free plan covers 30 minutes of audio an hour
+      and 2 hours a day; for longer meetings Notetaker waits for the limit to reset.</p>
+  </div>
   <div class="label">Recordings</div>
   <div class="keep-row"><span class="grow">Delete the sound recording after the minutes are ready</span>
     <select id="keepDays" onchange="setKeep(this.value)">
@@ -968,9 +976,14 @@ function showSettings(st) {
     + (st.has_deepgram_key ? 'A key is saved.' : 'No key saved yet.');
   document.getElementById('elevenlabsState').textContent = 'Accurate, and tells speakers apart well. The recording is sent to ElevenLabs. '
     + (st.has_elevenlabs_key ? 'A key is saved.' : 'No key saved yet.');
+  document.getElementById('groqState').textContent = 'Very fast, free. The recording is sent to Groq; speakers are told apart on this computer. '
+    + (st.has_groq_key ? 'A key is saved.' : 'No key saved yet.');
   document.getElementById('geminiBox').style.display = st.transcriber === 'gemini' ? '' : 'none';
-  document.getElementById('deepgramBox').style.display = cloud && st.transcriber !== 'local' ? '' : 'none';
-  document.getElementById('elevenlabsBox').style.display = 'has_elevenlabs_key' in st && st.transcriber !== 'local' ? '' : 'none';
+  document.getElementById('deepgramBox').style.display = cloud && ['deepgram', 'gemini'].includes(st.transcriber) ? '' : 'none';
+  document.getElementById('elevenlabsBox').style.display = ['elevenlabs', 'gemini'].includes(st.transcriber) ? '' : 'none';
+  document.getElementById('groqBox').style.display = st.transcriber === 'groq' ? '' : 'none';
+  document.querySelector('input[name=transcriber][value=groq]').closest('label').style.display =
+    'has_groq_key' in st ? '' : 'none';
   // older app builds without ElevenLabs don't send has_elevenlabs_key
   document.querySelector('input[name=transcriber][value=elevenlabs]').closest('label').style.display =
     'has_elevenlabs_key' in st ? '' : 'none';
@@ -980,7 +993,7 @@ async function saveCloudKey(which) {
   const box = document.getElementById(which + 'Text');
   try {
     showSettings(await api(`/api/settings/${which}-key`, json('PUT', { key: box.value })));
-    box.value = ''; toast({ gemini: 'Gemini', deepgram: 'Deepgram', elevenlabs: 'ElevenLabs' }[which] + ' key saved');
+    box.value = ''; toast({ gemini: 'Gemini', deepgram: 'Deepgram', elevenlabs: 'ElevenLabs', groq: 'Groq' }[which] + ' key saved');
   } catch (e) { say(e.message); }
 }
 async function setKeep(days) {
@@ -995,6 +1008,7 @@ async function openSettings() {
   document.getElementById('geminiText').value = '';
   document.getElementById('deepgramText').value = '';
   document.getElementById('elevenlabsText').value = '';
+  document.getElementById('groqText').value = '';
   document.getElementById('settings').showModal();
 }
 async function setEngine(engine) { showSettings(await api('/api/settings/engine', json('PUT', { engine }))); checkReady(); }

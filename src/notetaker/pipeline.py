@@ -14,6 +14,7 @@ from .deepgram import DeepgramError, transcribe_deepgram
 from .elevenlabs import ElevenLabsError, transcribe_elevenlabs
 from .export import to_docx, to_pdf
 from .gemini import GeminiError, transcribe_gemini
+from .groq import GroqError, transcribe_groq
 from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
 from .terms import Corrector
 from .transcribe import (
@@ -87,9 +88,10 @@ Track = tuple[Path, str]  # (audio file, source label such as "Room" or "")
 def speech_to_text(
     meeting_id: str, path: str, glossary: list[str], progress: ProgressFn
 ) -> list[Segment]:
-    """Whisper on this computer, Gemini, Deepgram or ElevenLabs, as chosen in
-    Settings. When Gemini fails (e.g. its free limit is reached), Deepgram
-    takes over if its key is saved, otherwise ElevenLabs if its key is."""
+    """Whisper on this computer, Gemini, Deepgram, ElevenLabs or Whisper on
+    Groq, as chosen in Settings. When Gemini fails (e.g. its free limit is
+    reached), Deepgram takes over if its key is saved, otherwise ElevenLabs if
+    its key is."""
     choice = store.read_transcriber()
 
     def deepgram() -> list[Segment]:
@@ -106,6 +108,9 @@ def speech_to_text(
         return deepgram()
     if choice == "elevenlabs":
         return elevenlabs()
+    if choice == "groq":
+        store.update_meta(meeting_id, transcribed_with="groq")
+        return transcribe_groq(path, store.read_groq_key(), glossary, progress)
     if choice == "gemini":
         try:
             segs = transcribe_gemini(path, store.read_gemini_key(), progress=progress)
@@ -196,7 +201,13 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
             )
             return
         write_minutes(meeting_id, language)
-    except (MinutesError, GeminiError, DeepgramError, ElevenLabsError) as exc:
+    except (
+        MinutesError,
+        GeminiError,
+        DeepgramError,
+        ElevenLabsError,
+        GroqError,
+    ) as exc:
         store.update_meta(meeting_id, status="error", error=str(exc))
     except Exception as exc:  # show any failure on screen instead of hanging
         (folder / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
