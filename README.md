@@ -51,11 +51,15 @@ Meetings are saved in `~/Notetaker/meetings/`.
   fast; the free plan covers 30 minutes of audio an hour and 2 hours a day, so
   for a longer meeting Notetaker waits for the hourly limit to reset. Names &
   terms go along as a spelling hint; speakers are told apart on your computer.
+- **AssemblyAI**: paste an AssemblyAI key (from
+  [assemblyai.com](https://www.assemblyai.com) → Dashboard → API Keys; new
+  accounts get free credit). The whole recording goes in one piece and
+  AssemblyAI tells the speakers apart itself.
 
 The recording is then sent to Google or Deepgram, in pieces of up to 25
 minutes; telling voices apart still happens on your computer (except with
-ElevenLabs); Groq gets pieces of up to 10 minutes. Names & terms go
-to Deepgram and ElevenLabs as key terms; Gemini can't use them together with timings, but
+ElevenLabs and AssemblyAI); Groq gets pieces of up to 10 minutes. Names & terms go
+to Deepgram, ElevenLabs and AssemblyAI as key terms; Gemini can't use them together with timings, but
 Claude still uses them when writing the minutes. Choose **On this computer**
 for meetings that must stay private. On the Mac, after updating Notetaker,
 start it once with `Start Notetaker.command` so it installs the new parts.

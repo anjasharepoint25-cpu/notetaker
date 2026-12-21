@@ -23,6 +23,10 @@ All notable changes to this project will be documented in this file.
   spelling hint. When the free hourly limit (30 minutes of audio) is reached,
   Notetaker waits as long as Groq asks and carries on. Speakers are told apart
   on the computer as with Whisper.
+- AssemblyAI as a speech-to-text choice, on both apps (new accounts get free
+  credit). The newest model with Universal-2 as fallback, Indonesian, Names &
+  terms as key terms (sent again without them if refused), and its own
+  speaker labels; the recording goes in one piece.
 - Misheard names and terms are fixed in the transcript before the minutes are
   written, on Mac (Python) and Windows/Mac (Rust), for every transcriber:
   spelled-out acronyms ("R U P T L", "er u pe te el" -> RUPTL), a term with

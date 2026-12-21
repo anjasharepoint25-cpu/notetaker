@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import speakers, store
+from .assemblyai import AssemblyAIError, transcribe_assemblyai
 from .claude_code import generate_minutes_via_claude_code
 from .deepgram import DeepgramError, transcribe_deepgram
 from .elevenlabs import ElevenLabsError, transcribe_elevenlabs
@@ -88,8 +89,8 @@ Track = tuple[Path, str]  # (audio file, source label such as "Room" or "")
 def speech_to_text(
     meeting_id: str, path: str, glossary: list[str], progress: ProgressFn
 ) -> list[Segment]:
-    """Whisper on this computer, Gemini, Deepgram, ElevenLabs or Whisper on
-    Groq, as chosen in Settings. When Gemini fails (e.g. its free limit is
+    """Whisper on this computer, Gemini, Deepgram, ElevenLabs, Whisper on Groq
+    or AssemblyAI, as chosen in Settings. When Gemini fails (e.g. its free limit is
     reached), Deepgram takes over if its key is saved, otherwise ElevenLabs if
     its key is."""
     choice = store.read_transcriber()
@@ -111,6 +112,11 @@ def speech_to_text(
     if choice == "groq":
         store.update_meta(meeting_id, transcribed_with="groq")
         return transcribe_groq(path, store.read_groq_key(), glossary, progress)
+    if choice == "assemblyai":
+        store.update_meta(meeting_id, transcribed_with="assemblyai")
+        return transcribe_assemblyai(
+            path, store.read_assemblyai_key(), glossary, progress
+        )
     if choice == "gemini":
         try:
             segs = transcribe_gemini(path, store.read_gemini_key(), progress=progress)
@@ -207,6 +213,7 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
         DeepgramError,
         ElevenLabsError,
         GroqError,
+        AssemblyAIError,
     ) as exc:
         store.update_meta(meeting_id, status="error", error=str(exc))
     except Exception as exc:  # show any failure on screen instead of hanging

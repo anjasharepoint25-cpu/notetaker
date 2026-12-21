@@ -293,11 +293,14 @@ class Settings(BaseModel):
     has_key: bool
     has_claude_code: bool
     ready: bool
-    transcriber: Literal["local", "gemini", "deepgram", "elevenlabs", "groq"] = "local"
+    transcriber: Literal[
+        "local", "gemini", "deepgram", "elevenlabs", "groq", "assemblyai"
+    ] = "local"
     has_gemini_key: bool = False
     has_deepgram_key: bool = False
     has_elevenlabs_key: bool = False
     has_groq_key: bool = False
+    has_assemblyai_key: bool = False
 
 
 class KeyIn(BaseModel):
@@ -309,7 +312,9 @@ class EngineIn(BaseModel):
 
 
 class TranscriberIn(BaseModel):
-    transcriber: Literal["local", "gemini", "deepgram", "elevenlabs", "groq"]
+    transcriber: Literal[
+        "local", "gemini", "deepgram", "elevenlabs", "groq", "assemblyai"
+    ]
 
 
 @app.get("/api/settings")
@@ -328,6 +333,7 @@ def get_settings() -> Settings:
         has_deepgram_key=bool(store.read_deepgram_key()),
         has_elevenlabs_key=bool(store.read_elevenlabs_key()),
         has_groq_key=bool(store.read_groq_key()),
+        has_assemblyai_key=bool(store.read_assemblyai_key()),
     )
 
 
@@ -388,6 +394,16 @@ def put_groq_key(body: KeyIn) -> Settings:
     store.write_groq_key(body.key)
     if store.read_transcriber() == "local":
         store.write_transcriber("groq")
+    return get_settings()
+
+
+@app.put("/api/settings/assemblyai-key")
+def put_assemblyai_key(body: KeyIn) -> Settings:
+    if not body.key.strip():
+        raise HTTPException(400, "Please paste a key")
+    store.write_assemblyai_key(body.key)
+    if store.read_transcriber() == "local":
+        store.write_transcriber("assemblyai")
     return get_settings()
 
 

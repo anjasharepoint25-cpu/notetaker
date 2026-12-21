@@ -247,12 +247,31 @@ def write_groq_key(key: str) -> None:
     path.chmod(0o600)  # readable only by this Mac user
 
 
-TRANSCRIBERS = ("local", "gemini", "deepgram", "elevenlabs", "groq")
+def _assemblyai_key_path() -> Path:
+    return home() / "assemblyai_key.txt"
+
+
+def read_assemblyai_key() -> str:
+    """The AssemblyAI key saved in the app, if any (the environment wins)."""
+    env = os.environ.get("ASSEMBLYAI_API_KEY", "").strip()
+    if env:
+        return env
+    path = _assemblyai_key_path()
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def write_assemblyai_key(key: str) -> None:
+    path = _assemblyai_key_path()
+    path.write_text(key.strip() + "\n", encoding="utf-8")
+    path.chmod(0o600)  # readable only by this Mac user
+
+
+TRANSCRIBERS = ("local", "gemini", "deepgram", "elevenlabs", "groq", "assemblyai")
 
 
 def read_transcriber() -> str:
     """Where speech becomes text: 'local' (Whisper), 'gemini', 'deepgram',
-    'elevenlabs' or 'groq'."""
+    'elevenlabs', 'groq' or 'assemblyai'."""
     value = _settings().get("transcriber")
     return str(value) if value in TRANSCRIBERS else "local"
 
