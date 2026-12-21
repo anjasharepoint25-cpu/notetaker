@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: writing minutes with a Claude Code login installed through npm
+  failed with "batch file arguments are invalid". The app now runs the
+  `claude.exe` behind npm's `claude.cmd` directly.
+
 ### Added
 
 - ElevenLabs Scribe (`scribe_v3`) as a speech-to-text choice under Settings,

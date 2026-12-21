@@ -250,7 +250,9 @@ pub fn find_claude() -> Option<PathBuf> {
         PathBuf::from("/usr/local/bin/claude"),
     ];
     if cfg!(windows) {
-        places.push(home.join("AppData/Roaming/npm/claude.cmd"));
+        // the real exe behind npm's claude.cmd: Rust refuses to pass the JSON schema
+        // and system prompt to a .cmd ("batch file arguments are invalid")
+        places.push(home.join("AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"));
         places.push(home.join(".local/bin/claude.exe"));
     }
     places.into_iter().find(|p| p.is_file())
