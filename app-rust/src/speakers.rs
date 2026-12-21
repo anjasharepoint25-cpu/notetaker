@@ -152,6 +152,25 @@ pub fn assign(segments: &mut [Segment], turns: &[(f32, f32, i32)], first: usize)
     numbers.len()
 }
 
+/// Name voices a cloud transcriber already told apart ("0:speaker_1")
+/// "Speaker 1", "Speaker 2", … in the order they first speak, from `first`.
+/// Returns how many voices were used; with only one, the lines get none.
+pub fn renumber(segments: &mut [Segment], first: usize) -> usize {
+    let mut seen: Vec<String> = vec![];
+    for seg in segments.iter() {
+        if !seg.speaker.is_empty() && !seen.contains(&seg.speaker) {
+            seen.push(seg.speaker.clone());
+        }
+    }
+    for seg in segments.iter_mut() {
+        seg.speaker = match seen.iter().position(|s| *s == seg.speaker) {
+            Some(i) if seen.len() > 1 => format!("{LABEL} {}", first + i),
+            _ => String::new(),
+        };
+    }
+    if seen.len() > 1 { seen.len() } else { 0 }
+}
+
 /// Find the voices in one track and label its lines. Never fails the
 /// meeting: on any problem the lines simply stay without speakers.
 pub fn label_track(audio: &[f32], segments: &mut [Segment], first: usize) -> usize {
@@ -180,6 +199,18 @@ mod tests {
         assert_eq!(who, ["Speaker 1", "Speaker 2", "Speaker 1"]);
         let mut one = vec![line(0.0, 4.0)];
         assert_eq!(assign(&mut one, &[(0.0, 4.0, 0)], 1), 0);
+        assert!(one[0].speaker.is_empty());
+    }
+
+    #[test]
+    fn cloud_speakers_are_renumbered() {
+        let line = |spk: &str| Segment { speaker: spk.into(), ..Default::default() };
+        let mut segs = vec![line("0:speaker_3"), line("0:speaker_0"), line("0:speaker_3")];
+        assert_eq!(renumber(&mut segs, 2), 2);
+        let who: Vec<&str> = segs.iter().map(|s| s.speaker.as_str()).collect();
+        assert_eq!(who, ["Speaker 2", "Speaker 3", "Speaker 2"]);
+        let mut one = vec![line("0:speaker_0")];
+        assert_eq!(renumber(&mut one, 1), 0);
         assert!(one[0].speaker.is_empty());
     }
 }

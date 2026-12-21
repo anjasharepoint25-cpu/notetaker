@@ -76,9 +76,9 @@ pub fn save_transcript(id: &str, segments: &[Segment]) -> Result<()> {
     Ok(())
 }
 
-/// Whisper on this computer, Gemini, or Deepgram, as chosen in Settings. When
-/// Gemini fails (e.g. its free limit is reached) and a Deepgram key is saved,
-/// Deepgram takes over.
+/// Whisper on this computer, Gemini, Deepgram or ElevenLabs, as chosen in
+/// Settings. When Gemini fails (e.g. its free limit is reached), Deepgram takes
+/// over if its key is saved, otherwise ElevenLabs if its key is.
 fn speech_to_text(
     id: &str,
     path: &std::path::Path,
@@ -90,22 +90,34 @@ fn speech_to_text(
         crate::deepgram::transcribe(path, &store::read_deepgram_key(), glossary, progress)
             .map_err(|e| MinutesError(e.to_string()))
     };
+    let elevenlabs = |progress: transcribe::Progress| {
+        set(id, &[("transcribed_with", json!("elevenlabs"))]);
+        crate::elevenlabs::transcribe(path, &store::read_elevenlabs_key(), glossary, progress)
+            .map_err(|e| MinutesError(e.to_string()))
+    };
     match store::read_transcriber().as_str() {
         "deepgram" => deepgram(progress),
+        "elevenlabs" => elevenlabs(progress),
         "gemini" => match crate::gemini::transcribe(path, &store::read_gemini_key(), progress) {
             Ok(segs) => {
                 set(id, &[("transcribed_with", json!("gemini"))]);
                 Ok(segs)
             }
-            Err(e) if !store::read_deepgram_key().is_empty() => {
-                crate::store::log(&format!("{id}: Gemini failed, using Deepgram: {e}"));
+            Err(e) => {
+                let backup = if !store::read_deepgram_key().is_empty() {
+                    "Deepgram"
+                } else if !store::read_elevenlabs_key().is_empty() {
+                    "ElevenLabs"
+                } else {
+                    return Err(MinutesError(e.to_string()));
+                };
+                crate::store::log(&format!("{id}: Gemini failed, using {backup}: {e}"));
                 set(id, &[
                     ("gemini_problem", json!(e.to_string())),
-                    ("message", json!("Gemini didn't work, so Deepgram takes over…")),
+                    ("message", json!(format!("Gemini didn't work, so {backup} takes over…"))),
                 ]);
-                deepgram(progress)
+                if backup == "Deepgram" { deepgram(progress) } else { elevenlabs(progress) }
             }
-            Err(e) => Err(MinutesError(e.to_string())),
         },
         _ => {
             set(id, &[("transcribed_with", json!("local"))]);
@@ -146,10 +158,13 @@ fn process(id: &str, tracks: Vec<Track>, language: &str) {
             set(id, &[("message", json!("Recognizing speakers…"))]);
             let mut first = 1;
             for (path, label) in &tracks {
+                let Some(segs) = per_track.get_mut(label) else { continue };
                 if label == "Me" {
-                    continue;
-                }
-                if let (Some(segs), Ok(audio)) = (per_track.get_mut(label), crate::audio::load(path)) {
+                    segs.iter_mut().for_each(|s| s.speaker.clear());
+                } else if segs.iter().any(|s| !s.speaker.is_empty()) {
+                    // told apart in the cloud (ElevenLabs)
+                    first += crate::speakers::renumber(segs, first);
+                } else if let Ok(audio) = crate::audio::load(path) {
                     first += crate::speakers::label_track(&transcribe::normalize(&audio), segs, first);
                 }
             }

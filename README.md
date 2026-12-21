@@ -41,10 +41,16 @@ Meetings are saved in `~/Notetaker/meetings/`.
   [console.deepgram.com](https://console.deepgram.com) → API Keys; new accounts
   get free credit). With Gemini chosen and a Deepgram key saved, Deepgram takes
   over by itself when Gemini fails or its free limit is reached.
+- **ElevenLabs** (Scribe): paste an ElevenLabs key (from
+  [elevenlabs.io](https://elevenlabs.io) → Developers → API Keys, with Speech
+  to Text allowed). The free plan covers a few hours of audio a month. The
+  whole recording goes in one piece and ElevenLabs tells the speakers apart
+  itself. With Gemini chosen and no Deepgram key, ElevenLabs is the backup.
 
 The recording is then sent to Google or Deepgram, in pieces of up to 25
-minutes; telling voices apart still happens on your computer. Names & terms go
-to Deepgram as key terms; Gemini can't use them together with timings, but
+minutes; telling voices apart still happens on your computer (except with
+ElevenLabs). Names & terms go
+to Deepgram and ElevenLabs as key terms; Gemini can't use them together with timings, but
 Claude still uses them when writing the minutes. Choose **On this computer**
 for meetings that must stay private. On the Mac, after updating Notetaker,
 start it once with `Start Notetaker.command` so it installs the new parts.

@@ -402,16 +402,38 @@ pub fn write_deepgram_key(key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Where speech becomes text: "local" (Whisper on this computer), "gemini" or "deepgram".
+pub fn read_elevenlabs_key() -> String {
+    if let Ok(k) = std::env::var("ELEVENLABS_API_KEY") {
+        if !k.trim().is_empty() {
+            return k.trim().to_string();
+        }
+    }
+    fs::read_to_string(home().join("elevenlabs_key.txt")).map(|k| k.trim().to_string()).unwrap_or_default()
+}
+
+pub fn write_elevenlabs_key(key: &str) -> Result<()> {
+    fs::create_dir_all(home())?;
+    let path = home().join("elevenlabs_key.txt");
+    fs::write(&path, format!("{}\n", key.trim()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Where speech becomes text: "local" (Whisper on this computer), "gemini",
+/// "deepgram" or "elevenlabs".
 pub fn read_transcriber() -> String {
     match settings().get("transcriber").and_then(|v| v.as_str()) {
-        Some(t @ ("gemini" | "deepgram")) => t.into(),
+        Some(t @ ("gemini" | "deepgram" | "elevenlabs")) => t.into(),
         _ => "local".into(),
     }
 }
 
 pub fn write_transcriber(value: &str) -> Result<()> {
-    if !matches!(value, "local" | "gemini" | "deepgram") {
+    if !matches!(value, "local" | "gemini" | "deepgram" | "elevenlabs") {
         return Err(anyhow!("unknown transcriber"));
     }
     save_setting("transcriber", serde_json::json!(value))

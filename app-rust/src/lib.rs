@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod capture;
 pub mod deepgram;
+pub mod elevenlabs;
 pub mod export;
 pub mod gemini;
 pub mod minutes;

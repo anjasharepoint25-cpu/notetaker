@@ -209,11 +209,31 @@ def write_deepgram_key(key: str) -> None:
     path.chmod(0o600)  # readable only by this Mac user
 
 
-TRANSCRIBERS = ("local", "gemini", "deepgram")
+def _elevenlabs_key_path() -> Path:
+    return home() / "elevenlabs_key.txt"
+
+
+def read_elevenlabs_key() -> str:
+    """The ElevenLabs key saved in the app, if any (the environment wins)."""
+    env = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    if env:
+        return env
+    path = _elevenlabs_key_path()
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def write_elevenlabs_key(key: str) -> None:
+    path = _elevenlabs_key_path()
+    path.write_text(key.strip() + "\n", encoding="utf-8")
+    path.chmod(0o600)  # readable only by this Mac user
+
+
+TRANSCRIBERS = ("local", "gemini", "deepgram", "elevenlabs")
 
 
 def read_transcriber() -> str:
-    """Where speech becomes text: 'local' (Whisper), 'gemini' or 'deepgram'."""
+    """Where speech becomes text: 'local' (Whisper), 'gemini', 'deepgram' or
+    'elevenlabs'."""
     value = _settings().get("transcriber")
     return str(value) if value in TRANSCRIBERS else "local"
 

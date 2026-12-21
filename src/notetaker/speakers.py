@@ -120,6 +120,23 @@ def assign(
     return len(numbers)
 
 
+def renumber(segments: list[Segment], first: int = 1) -> int:
+    """Name voices a cloud transcriber already told apart ("0:speaker_1")
+    "Speaker 1", "Speaker 2", … in the order they first speak, from `first`.
+    Returns how many voices were used; with only one, the lines get none."""
+    numbers: dict[str, int] = {}
+    for seg in segments:
+        if seg.speaker and seg.speaker not in numbers:
+            numbers[seg.speaker] = first + len(numbers)
+    for seg in segments:
+        seg.speaker = (
+            f"{LABEL} {numbers[seg.speaker]}"
+            if len(numbers) > 1 and seg.speaker
+            else ""
+        )
+    return len(numbers) if len(numbers) > 1 else 0
+
+
 def label_track(audio: np.ndarray, segments: list[Segment], first: int = 1) -> int:
     """Find the voices in one track and label its lines. Never fails the
     meeting: on any problem the lines simply stay without speakers."""

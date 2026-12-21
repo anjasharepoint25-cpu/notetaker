@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- ElevenLabs Scribe (`scribe_v3`) as a speech-to-text choice under Settings,
+  on Mac (Python) and Windows/Mac (Rust). Works with a free ElevenLabs key. It
+  runs in Indonesian, gets Names & terms as key terms (top 50), and tells the
+  speakers apart itself, so the recording goes in one piece. Misheard terms
+  are fixed afterwards as for the other transcribers. With Gemini chosen and
+  no Deepgram key saved, ElevenLabs takes over when Gemini fails.
 - Misheard names and terms are fixed in the transcript before the minutes are
   written, on Mac (Python) and Windows/Mac (Rust), for every transcriber:
   spelled-out acronyms ("R U P T L", "er u pe te el" -> RUPTL), a term with
