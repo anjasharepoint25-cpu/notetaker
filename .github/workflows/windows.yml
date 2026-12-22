@@ -187,17 +187,3 @@ jobs:
           name: Notetaker-Microsoft-Store-package
           path: app-rust/target/release/bundle/msix/*.msix
           if-no-files-found: error
-
-      # Only on this side branch, not for main: puts the package where the
-      # Partner Center upload can read it.
-      - name: Put the Store package on this branch
-        if: github.ref == 'refs/heads/claude/project-thread-x7z976'
-        shell: bash
-        run: |
-          mkdir -p store-upload
-          cp app-rust/target/release/bundle/msix/*.msix store-upload/
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f store-upload
-          git commit -m "Store package for upload (temporary)"
-          git push origin HEAD:refs/heads/claude/project-thread-x7z976
