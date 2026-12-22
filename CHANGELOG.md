@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Publishing a release on GitHub builds the Windows installer and the Mac
+  disk image and attaches both to the release.
 - ElevenLabs Scribe (`scribe_v3`) as a speech-to-text choice under Settings,
   on Mac (Python) and Windows/Mac (Rust). Works with a free ElevenLabs key. It
   runs in Indonesian, gets Names & terms as key terms (top 50), and tells the
