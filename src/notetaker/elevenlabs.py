@@ -70,7 +70,7 @@ def form_fields(glossary: list[str]) -> list[tuple[str, str]]:
 
 
 def multipart(
-    fields: list[tuple[str, str]], audio: bytes, filename: str
+    fields: list[tuple[str, str]], audio: bytes, filename: str, field: str = "file"
 ) -> tuple[bytes, str]:
     """A multipart/form-data body and its Content-Type."""
     boundary = uuid.uuid4().hex
@@ -81,7 +81,7 @@ def multipart(
             f"\r\n\r\n{value}\r\n".encode()
         )
     parts.append(
-        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; '
         f'filename="{filename}"\r\nContent-Type: audio/flac\r\n\r\n'.encode()
         + audio
         + b"\r\n"

@@ -15,8 +15,10 @@ from .deepgram import DeepgramError, transcribe_deepgram
 from .elevenlabs import ElevenLabsError, transcribe_elevenlabs
 from .export import to_docx, to_pdf
 from .gemini import GeminiError, transcribe_gemini
+from .gladia import GladiaError, transcribe_gladia
 from .groq import GroqError, transcribe_groq
 from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
+from .speechmatics import SpeechmaticsError, transcribe_speechmatics
 from .terms import Corrector
 from .transcribe import (
     ProgressFn,
@@ -89,8 +91,8 @@ Track = tuple[Path, str]  # (audio file, source label such as "Room" or "")
 def speech_to_text(
     meeting_id: str, path: str, glossary: list[str], progress: ProgressFn
 ) -> list[Segment]:
-    """Whisper on this computer, Gemini, Deepgram, ElevenLabs, Whisper on Groq
-    or AssemblyAI, as chosen in Settings. When Gemini fails (e.g. its free limit is
+    """Whisper on this computer or one of the cloud services, as chosen in
+    Settings. When Gemini fails (e.g. its free limit is
     reached), Deepgram takes over if its key is saved, otherwise ElevenLabs if
     its key is."""
     choice = store.read_transcriber()
@@ -112,6 +114,14 @@ def speech_to_text(
     if choice == "groq":
         store.update_meta(meeting_id, transcribed_with="groq")
         return transcribe_groq(path, store.read_groq_key(), glossary, progress)
+    if choice == "gladia":
+        store.update_meta(meeting_id, transcribed_with="gladia")
+        return transcribe_gladia(path, store.read_gladia_key(), glossary, progress)
+    if choice == "speechmatics":
+        store.update_meta(meeting_id, transcribed_with="speechmatics")
+        return transcribe_speechmatics(
+            path, store.read_speechmatics_key(), glossary, progress
+        )
     if choice == "assemblyai":
         store.update_meta(meeting_id, transcribed_with="assemblyai")
         return transcribe_assemblyai(
@@ -214,6 +224,8 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
         ElevenLabsError,
         GroqError,
         AssemblyAIError,
+        GladiaError,
+        SpeechmaticsError,
     ) as exc:
         store.update_meta(meeting_id, status="error", error=str(exc))
     except Exception as exc:  # show any failure on screen instead of hanging

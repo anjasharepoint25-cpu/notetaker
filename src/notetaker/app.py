@@ -294,13 +294,22 @@ class Settings(BaseModel):
     has_claude_code: bool
     ready: bool
     transcriber: Literal[
-        "local", "gemini", "deepgram", "elevenlabs", "groq", "assemblyai"
+        "local",
+        "gemini",
+        "deepgram",
+        "elevenlabs",
+        "groq",
+        "assemblyai",
+        "gladia",
+        "speechmatics",
     ] = "local"
     has_gemini_key: bool = False
     has_deepgram_key: bool = False
     has_elevenlabs_key: bool = False
     has_groq_key: bool = False
     has_assemblyai_key: bool = False
+    has_gladia_key: bool = False
+    has_speechmatics_key: bool = False
 
 
 class KeyIn(BaseModel):
@@ -313,7 +322,14 @@ class EngineIn(BaseModel):
 
 class TranscriberIn(BaseModel):
     transcriber: Literal[
-        "local", "gemini", "deepgram", "elevenlabs", "groq", "assemblyai"
+        "local",
+        "gemini",
+        "deepgram",
+        "elevenlabs",
+        "groq",
+        "assemblyai",
+        "gladia",
+        "speechmatics",
     ]
 
 
@@ -334,6 +350,8 @@ def get_settings() -> Settings:
         has_elevenlabs_key=bool(store.read_elevenlabs_key()),
         has_groq_key=bool(store.read_groq_key()),
         has_assemblyai_key=bool(store.read_assemblyai_key()),
+        has_gladia_key=bool(store.read_gladia_key()),
+        has_speechmatics_key=bool(store.read_speechmatics_key()),
     )
 
 
@@ -404,6 +422,26 @@ def put_assemblyai_key(body: KeyIn) -> Settings:
     store.write_assemblyai_key(body.key)
     if store.read_transcriber() == "local":
         store.write_transcriber("assemblyai")
+    return get_settings()
+
+
+@app.put("/api/settings/gladia-key")
+def put_gladia_key(body: KeyIn) -> Settings:
+    if not body.key.strip():
+        raise HTTPException(400, "Please paste a key")
+    store.write_gladia_key(body.key)
+    if store.read_transcriber() == "local":
+        store.write_transcriber("gladia")
+    return get_settings()
+
+
+@app.put("/api/settings/speechmatics-key")
+def put_speechmatics_key(body: KeyIn) -> Settings:
+    if not body.key.strip():
+        raise HTTPException(400, "Please paste a key")
+    store.write_speechmatics_key(body.key)
+    if store.read_transcriber() == "local":
+        store.write_transcriber("speechmatics")
     return get_settings()
 
 

@@ -61,6 +61,11 @@ pub fn form_fields(glossary: &[String]) -> Vec<(String, String)> {
 
 /// A multipart/form-data body and its Content-Type.
 pub fn multipart(fields: &[(String, String)], audio: &[u8], filename: &str) -> (Vec<u8>, String) {
+    multipart_as(fields, audio, filename, "file")
+}
+
+/// Like `multipart`, with the audio under another field name.
+pub fn multipart_as(fields: &[(String, String)], audio: &[u8], filename: &str, field: &str) -> (Vec<u8>, String) {
     let boundary = format!("notetaker{:x}", rand_u64());
     let mut b: Vec<u8> = vec![];
     for (name, value) in fields {
@@ -68,7 +73,7 @@ pub fn multipart(fields: &[(String, String)], audio: &[u8], filename: &str) -> (
     }
     b.extend(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{filename}\"\r\n\
              Content-Type: audio/wav\r\n\r\n"
         )
         .bytes(),

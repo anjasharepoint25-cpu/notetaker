@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const BASE: &str = "https://generativelanguage.googleapis.com";
-const MODEL: &str = "gemini-3.5-transcribe";
+const MODEL: &str = "gemini-transcribe-1"; // replaces gemini-3.5-transcribe, same requests
 pub const PIECE_SECONDS: f32 = 25.0 * 60.0;
 const LINE_PAUSE: f32 = 1.0;
 const LINE_MAX_SECONDS: f32 = 30.0;

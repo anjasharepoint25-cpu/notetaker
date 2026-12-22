@@ -403,6 +403,21 @@
       <button class="btn primary" onclick="saveCloudKey('assemblyai')">Save</button></div>
     <p class="hint" style="margin-left:30px">Get one at assemblyai.com → Dashboard → API Keys (new accounts get free credit).</p>
   </div>
+  <label class="choice"><input type="radio" name="transcriber" value="gladia" onchange="setTranscriber(this.value)">
+    <span><strong>Gladia</strong><span class="hint" id="gladiaState"></span></span></label>
+  <div id="gladiaBox">
+    <div class="key-box"><input type="password" id="gladiaText" placeholder="Paste your Gladia key" autocomplete="off">
+      <button class="btn primary" onclick="saveCloudKey('gladia')">Save</button></div>
+    <p class="hint" style="margin-left:30px">Get one at app.gladia.io → API Keys (new accounts get free credit, about 170 hours).
+      On the free plan Gladia may train on the audio; switch that off at gladia.io under Settings → Data retention.</p>
+  </div>
+  <label class="choice"><input type="radio" name="transcriber" value="speechmatics" onchange="setTranscriber(this.value)">
+    <span><strong>Speechmatics</strong><span class="hint" id="speechmaticsState"></span></span></label>
+  <div id="speechmaticsBox">
+    <div class="key-box"><input type="password" id="speechmaticsText" placeholder="Paste your Speechmatics key" autocomplete="off">
+      <button class="btn primary" onclick="saveCloudKey('speechmatics')">Save</button></div>
+    <p class="hint" style="margin-left:30px">Get one at portal.speechmatics.com → API Keys (new accounts get free credit, about 130 hours, no card needed).</p>
+  </div>
   <div class="label">Recordings</div>
   <div class="keep-row"><span class="grow">Delete the sound recording after the minutes are ready</span>
     <select id="keepDays" onchange="setKeep(this.value)">
@@ -977,7 +992,7 @@ function showSettings(st) {
     r.checked = r.value === (st.transcriber || 'local');
     if (r.value !== 'local') r.closest('label').style.display = cloud ? '' : 'none';
   });
-  document.getElementById('geminiState').textContent = 'Faster and usually more accurate. The recording is sent to Google. '
+  document.getElementById('geminiState').textContent = 'Faster and usually more accurate. The recording is sent to Google (on the free plan Google may use it to improve its products). '
     + (st.has_gemini_key ? 'A key is saved.' : 'No key saved yet.');
   document.getElementById('deepgramState').textContent = 'Fast, and a backup for Gemini. The recording is sent to Deepgram. '
     + (st.has_deepgram_key ? 'A key is saved.' : 'No key saved yet.');
@@ -987,6 +1002,10 @@ function showSettings(st) {
     + (st.has_groq_key ? 'A key is saved.' : 'No key saved yet.');
   document.getElementById('assemblyaiState').textContent = 'Accurate, and tells speakers apart itself. The recording is sent to AssemblyAI. '
     + (st.has_assemblyai_key ? 'A key is saved.' : 'No key saved yet.');
+  document.getElementById('gladiaState').textContent = 'Tells speakers apart itself. The recording is sent to Gladia. '
+    + (st.has_gladia_key ? 'A key is saved.' : 'No key saved yet.');
+  document.getElementById('speechmaticsState').textContent = 'Tells speakers apart itself. The recording is sent to Speechmatics. '
+    + (st.has_speechmatics_key ? 'A key is saved.' : 'No key saved yet.');
   document.getElementById('geminiBox').style.display = st.transcriber === 'gemini' ? '' : 'none';
   document.getElementById('deepgramBox').style.display = cloud && ['deepgram', 'gemini'].includes(st.transcriber) ? '' : 'none';
   document.getElementById('elevenlabsBox').style.display = ['elevenlabs', 'gemini'].includes(st.transcriber) ? '' : 'none';
@@ -996,6 +1015,11 @@ function showSettings(st) {
   document.getElementById('assemblyaiBox').style.display = st.transcriber === 'assemblyai' ? '' : 'none';
   document.querySelector('input[name=transcriber][value=assemblyai]').closest('label').style.display =
     'has_assemblyai_key' in st ? '' : 'none';
+  for (const k of ['gladia', 'speechmatics']) {
+    document.getElementById(k + 'Box').style.display = st.transcriber === k ? '' : 'none';
+    document.querySelector(`input[name=transcriber][value=${k}]`).closest('label').style.display =
+      ('has_' + k + '_key') in st ? '' : 'none';
+  }
   // older app builds without ElevenLabs don't send has_elevenlabs_key
   document.querySelector('input[name=transcriber][value=elevenlabs]').closest('label').style.display =
     'has_elevenlabs_key' in st ? '' : 'none';
@@ -1005,7 +1029,7 @@ async function saveCloudKey(which) {
   const box = document.getElementById(which + 'Text');
   try {
     showSettings(await api(`/api/settings/${which}-key`, json('PUT', { key: box.value })));
-    box.value = ''; toast({ gemini: 'Gemini', deepgram: 'Deepgram', elevenlabs: 'ElevenLabs', groq: 'Groq', assemblyai: 'AssemblyAI' }[which] + ' key saved');
+    box.value = ''; toast({ gemini: 'Gemini', deepgram: 'Deepgram', elevenlabs: 'ElevenLabs', groq: 'Groq', assemblyai: 'AssemblyAI', gladia: 'Gladia', speechmatics: 'Speechmatics' }[which] + ' key saved');
   } catch (e) { say(e.message); }
 }
 async function setKeep(days) {
@@ -1022,6 +1046,8 @@ async function openSettings() {
   document.getElementById('elevenlabsText').value = '';
   document.getElementById('groqText').value = '';
   document.getElementById('assemblyaiText').value = '';
+  document.getElementById('gladiaText').value = '';
+  document.getElementById('speechmaticsText').value = '';
   document.getElementById('settings').showModal();
 }
 async function setEngine(engine) { showSettings(await api('/api/settings/engine', json('PUT', { engine }))); checkReady(); }

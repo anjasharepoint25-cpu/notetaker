@@ -266,12 +266,59 @@ def write_assemblyai_key(key: str) -> None:
     path.chmod(0o600)  # readable only by this Mac user
 
 
-TRANSCRIBERS = ("local", "gemini", "deepgram", "elevenlabs", "groq", "assemblyai")
+def _gladia_key_path() -> Path:
+    return home() / "gladia_key.txt"
+
+
+def read_gladia_key() -> str:
+    """The Gladia key saved in the app, if any (the environment wins)."""
+    env = os.environ.get("GLADIA_API_KEY", "").strip()
+    if env:
+        return env
+    path = _gladia_key_path()
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def write_gladia_key(key: str) -> None:
+    path = _gladia_key_path()
+    path.write_text(key.strip() + "\n", encoding="utf-8")
+    path.chmod(0o600)  # readable only by this Mac user
+
+
+def _speechmatics_key_path() -> Path:
+    return home() / "speechmatics_key.txt"
+
+
+def read_speechmatics_key() -> str:
+    """The Speechmatics key saved in the app, if any (the environment wins)."""
+    env = os.environ.get("SPEECHMATICS_API_KEY", "").strip()
+    if env:
+        return env
+    path = _speechmatics_key_path()
+    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+
+
+def write_speechmatics_key(key: str) -> None:
+    path = _speechmatics_key_path()
+    path.write_text(key.strip() + "\n", encoding="utf-8")
+    path.chmod(0o600)  # readable only by this Mac user
+
+
+TRANSCRIBERS = (
+    "local",
+    "gemini",
+    "deepgram",
+    "elevenlabs",
+    "groq",
+    "assemblyai",
+    "gladia",
+    "speechmatics",
+)
 
 
 def read_transcriber() -> str:
     """Where speech becomes text: 'local' (Whisper), 'gemini', 'deepgram',
-    'elevenlabs', 'groq' or 'assemblyai'."""
+    'elevenlabs', 'groq', 'assemblyai', 'gladia' or 'speechmatics'."""
     value = _settings().get("transcriber")
     return str(value) if value in TRANSCRIBERS else "local"
 

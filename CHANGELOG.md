@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ## [0.4.0] - 2026-12-22
 
+### Changed
+
+- Gemini transcribes with Google's newer Gemini Transcribe 1 model (it
+  replaces gemini-3.5-transcribe; same requests).
+
 ### Fixed
 
 - Windows: writing minutes with a Claude Code login installed through npm
@@ -27,6 +32,9 @@ All notable changes to this project will be documented in this file.
   spelling hint. When the free hourly limit (30 minutes of audio) is reached,
   Notetaker waits as long as Groq asks and carries on. Speakers are told apart
   on the computer as with Whisper.
+- Gladia and Speechmatics as speech-to-text choices, on both apps. Both give
+  new accounts free credit, run in Indonesian, tell the speakers apart
+  themselves and get Names & terms as extra vocabulary.
 - AssemblyAI as a speech-to-text choice, on both apps (new accounts get free
   credit). The newest model with Universal-2 as fallback, Indonesian, Names &
   terms as key terms (sent again without them if refused), and its own
