@@ -465,17 +465,61 @@ pub fn write_assemblyai_key(key: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn read_gladia_key() -> String {
+    if let Ok(k) = std::env::var("GLADIA_API_KEY") {
+        if !k.trim().is_empty() {
+            return k.trim().to_string();
+        }
+    }
+    fs::read_to_string(home().join("gladia_key.txt")).map(|k| k.trim().to_string()).unwrap_or_default()
+}
+
+pub fn write_gladia_key(key: &str) -> Result<()> {
+    fs::create_dir_all(home())?;
+    let path = home().join("gladia_key.txt");
+    fs::write(&path, format!("{}\n", key.trim()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+pub fn read_speechmatics_key() -> String {
+    if let Ok(k) = std::env::var("SPEECHMATICS_API_KEY") {
+        if !k.trim().is_empty() {
+            return k.trim().to_string();
+        }
+    }
+    fs::read_to_string(home().join("speechmatics_key.txt")).map(|k| k.trim().to_string()).unwrap_or_default()
+}
+
+pub fn write_speechmatics_key(key: &str) -> Result<()> {
+    fs::create_dir_all(home())?;
+    let path = home().join("speechmatics_key.txt");
+    fs::write(&path, format!("{}\n", key.trim()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 /// Where speech becomes text: "local" (Whisper on this computer), "gemini",
-/// "deepgram", "elevenlabs", "groq" or "assemblyai".
+/// "deepgram", "elevenlabs", "groq", "assemblyai", "gladia" or "speechmatics".
 pub fn read_transcriber() -> String {
     match settings().get("transcriber").and_then(|v| v.as_str()) {
-        Some(t @ ("gemini" | "deepgram" | "elevenlabs" | "groq" | "assemblyai")) => t.into(),
+        Some(t @ ("gemini" | "deepgram" | "elevenlabs" | "groq" | "assemblyai" | "gladia" | "speechmatics")) => {
+            t.into()
+        }
         _ => "local".into(),
     }
 }
 
 pub fn write_transcriber(value: &str) -> Result<()> {
-    if !matches!(value, "local" | "gemini" | "deepgram" | "elevenlabs" | "groq" | "assemblyai") {
+    if !matches!(value, "local" | "gemini" | "deepgram" | "elevenlabs" | "groq" | "assemblyai" | "gladia" | "speechmatics") {
         return Err(anyhow!("unknown transcriber"));
     }
     save_setting("transcriber", serde_json::json!(value))

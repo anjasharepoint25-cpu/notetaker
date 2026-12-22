@@ -55,6 +55,18 @@ Meetings are saved in `~/Notetaker/meetings/`.
   [assemblyai.com](https://www.assemblyai.com) → Dashboard → API Keys; new
   accounts get free credit). The whole recording goes in one piece and
   AssemblyAI tells the speakers apart itself.
+- **Gladia**: paste a Gladia key (from [app.gladia.io](https://app.gladia.io)
+  → API Keys; new accounts get about 50 euro of free credit). On the free plan
+  Gladia may train on the audio unless you switch it off under Settings → Data
+  retention on gladia.io.
+- **Speechmatics**: paste a Speechmatics key (from
+  [portal.speechmatics.com](https://portal.speechmatics.com) → API Keys; new
+  accounts get 100 dollars of free credit, no card needed).
+
+Gladia and Speechmatics also get the whole recording in one piece, tell the
+speakers apart themselves and get Names & terms as extra vocabulary. Gemini
+uses Google's Gemini Transcribe 1 model; on Google's free plan the audio may
+be used to improve Google's products.
 
 The recording is then sent to Google or Deepgram, in pieces of up to 25
 minutes; telling voices apart still happens on your computer (except with

@@ -76,8 +76,7 @@ pub fn save_transcript(id: &str, segments: &[Segment]) -> Result<()> {
     Ok(())
 }
 
-/// Whisper on this computer, Gemini, Deepgram, ElevenLabs, Whisper on Groq or
-/// AssemblyAI, as chosen in Settings. When Gemini fails (e.g. its free limit is reached), Deepgram takes
+/// Whisper on this computer or one of the cloud services, as chosen in Settings. When Gemini fails (e.g. its free limit is reached), Deepgram takes
 /// over if its key is saved, otherwise ElevenLabs if its key is.
 fn speech_to_text(
     id: &str,
@@ -98,6 +97,16 @@ fn speech_to_text(
     match store::read_transcriber().as_str() {
         "deepgram" => deepgram(progress),
         "elevenlabs" => elevenlabs(progress),
+        "gladia" => {
+            set(id, &[("transcribed_with", json!("gladia"))]);
+            crate::gladia::transcribe(path, &store::read_gladia_key(), glossary, progress)
+                .map_err(|e| MinutesError(e.to_string()))
+        }
+        "speechmatics" => {
+            set(id, &[("transcribed_with", json!("speechmatics"))]);
+            crate::speechmatics::transcribe(path, &store::read_speechmatics_key(), glossary, progress)
+                .map_err(|e| MinutesError(e.to_string()))
+        }
         "assemblyai" => {
             set(id, &[("transcribed_with", json!("assemblyai"))]);
             crate::assemblyai::transcribe(path, &store::read_assemblyai_key(), glossary, progress)

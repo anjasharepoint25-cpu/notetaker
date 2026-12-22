@@ -33,7 +33,7 @@ from .transcribe import (
     split_sentences,
 )
 
-MODEL = "gemini-3.5-transcribe"
+MODEL = "gemini-transcribe-1"  # replaces gemini-3.5-transcribe, same requests
 PIECE_SECONDS = 25 * 60  # Gemini's limit with word times is 30 minutes
 LANGUAGES = ["id-ID", "en-US"]  # a hint; Gemini still writes each as spoken
 LINE_PAUSE = 1.0  # a silence this long between words starts a new line

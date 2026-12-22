@@ -98,7 +98,7 @@ def test_transcribe_gemini_uploads_each_piece(
     class Interactions:
         def create(self, **kw: Any) -> Any:
             cfg = kw["generation_config"]["transcription_config"]
-            assert kw["model"] == "gemini-3.5-transcribe"
+            assert kw["model"] == "gemini-transcribe-1"
             assert (
                 cfg["timestamp_granularities"] == ["word"]
                 and "custom_vocabulary" not in cfg
