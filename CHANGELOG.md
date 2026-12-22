@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Fixed
 
 - Windows: writing minutes with a Claude Code login installed through npm
