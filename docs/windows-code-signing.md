@@ -3,8 +3,10 @@
 Windows shows "Windows protected your PC" (SmartScreen) for installers that aren't
 signed. Signing tells Windows who made the file and that nobody changed it.
 
-Two things to know first:
+Three things to know first:
 
+- **Only the Microsoft Store avoids the warning completely.** Microsoft signs the
+  package itself, for free. See the next section.
 - **No certificate removes the warning on day one any more.** Since 2024 even the
   expensive "EV" certificates no longer get instant trust. Windows builds trust as
   people download and run the signed installer, and the warning fades after that.
@@ -14,19 +16,40 @@ Two things to know first:
   **Settings → Secrets and variables → Actions**. Until then it builds an unsigned
   installer, as before, and says so in the run's summary.
 
-## The options (prices checked December 2026)
+## Without a certificate: the Microsoft Store (free)
+
+An individual developer account is free; Microsoft checks an ID document. The
+"Windows app" workflow already builds the package and test-installs it.
+
+1. Sign up as an individual at <https://storedeveloper.microsoft.com>.
+2. In Partner Center, make a new app (MSIX) and reserve a name.
+3. Open the app's **Product identity** page and copy the values into GitHub, under
+   **Settings → Secrets and variables → Actions → Variables**:
+   - `STORE_PACKAGE_NAME`: Package/Identity/Name
+   - `STORE_PUBLISHER`: Package/Identity/Publisher (starts with `CN=`)
+   - `STORE_PUBLISHER_NAME`: Package/Properties/PublisherDisplayName
+   - `STORE_DISPLAY_NAME`: the reserved name, if it isn't "Notetaker"
+4. Run the "Windows app" workflow and upload the `.msix` from its
+   `Notetaker-Microsoft-Store-package` artifact in Partner Center.
+
+The Store also asks for a privacy policy link, screenshots, and why the app needs
+`runFullTrust` (it is a normal desktop app that records audio). An installer
+downloaded from GitHub stays unsigned and keeps showing the warning.
+
+## Certificates (prices checked December 2026)
 
 | Option | Cost | Works from Indonesia? | Signs in GitHub automatically? |
 |---|---|---|---|
 | **SignPath Foundation** | Free | Yes | Yes (you approve each release on signpath.io) |
 | **Certum Open Source Code Signing** | €49 | Yes | Not easily: each signing needs a code from the SimplySign phone app |
 | **SSL.com IV certificate + eSigner** | about US$249 a year + from US$20 a month for eSigner | Yes | Yes, but needs its own sign step (not wired up yet) |
-| **Azure Artifact Signing** (formerly Trusted Signing) | about US$10 a month | **No**: only for organizations in the US and Canada; sign-ups for individuals are paused | Yes (option A in the workflow) |
+| **Azure Artifact Signing** (formerly Trusted Signing) | about US$10 a month | **No**: organizations in the US, Canada, EU and UK, individuals in the US and Canada | Yes (option A in the workflow) |
 
-### Recommended: SignPath Foundation (free)
+### Free: SignPath Foundation
 
 SignPath gives free certificates to open-source projects. Notetaker is public and MIT
-licensed, which are the main conditions. They also ask for:
+licensed. SignPath also wants "a certain verifiable reputation" for programs, so a
+young project with few users may be turned down. They also ask for:
 
 - two-factor sign-in on GitHub and SignPath for everyone on the team,
 - a short "code signing policy" section on the download page (README),
@@ -53,9 +76,8 @@ sign it on your own computer with `signtool` (Windows) or `osslsigncode` (Mac/Li
 
 ### For a company: Azure Artifact Signing
 
-The simplest to automate and cheap, but only for organizations in the US or Canada
-with three years of history (Microsoft has not said when other countries open). If
-that changes, add:
+The simplest to automate and cheap, but only for organizations in the US, Canada,
+the EU or the UK. If you have one there, add:
 
 - secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`
 - variables `ARTIFACT_SIGNING_ENDPOINT` (e.g. `https://wus2.codesigning.azure.net`),
@@ -71,6 +93,8 @@ variable `WINDOWS_TIMESTAMP_URL`.
 
 ## Sources
 
+- Microsoft: [SmartScreen reputation](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation),
+  [code signing options](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)
 - Tauri: [Windows code signing](https://v2.tauri.app/distribute/sign/windows/)
 - Microsoft: [Artifact Signing pricing](https://azure.microsoft.com/en-us/pricing/details/artifact-signing/),
   [availability outside the US and Canada](https://learn.microsoft.com/en-us/answers/questions/2243504/trusted-signing-for-other-countries)

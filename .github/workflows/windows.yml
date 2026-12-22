@@ -171,3 +171,25 @@ jobs:
           name: Notetaker-Windows-installer-signed
           path: signed/*.exe
           if-no-files-found: error
+
+      # The Microsoft Store package (.msix). Microsoft signs it when it is
+      # published, so it needs no certificate. The variables come from Partner
+      # Center; without them this is only a test package.
+      - name: Make the Microsoft Store package
+        shell: pwsh
+        env:
+          STORE_PACKAGE_NAME: ${{ vars.STORE_PACKAGE_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+          STORE_DISPLAY_NAME: ${{ vars.STORE_DISPLAY_NAME }}
+        run: ./app-rust/msix/make_msix.ps1
+
+      - name: Install and start the Store package
+        shell: powershell
+        run: ./app-rust/msix/test_msix.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Notetaker-Microsoft-Store-package
+          path: app-rust/target/release/bundle/msix/*.msix
+          if-no-files-found: error

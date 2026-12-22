@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The Windows build also makes a Microsoft Store package (`.msix`), which
+  Microsoft signs for free (see `docs/windows-code-signing.md`).
+
 ## [0.4.0] - 2026-12-22
 
 ### Changed
