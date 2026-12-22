@@ -28,7 +28,7 @@ An individual developer account is free; Microsoft checks an ID document. The
    - `STORE_PACKAGE_NAME`: Package/Identity/Name
    - `STORE_PUBLISHER`: Package/Identity/Publisher (starts with `CN=`)
    - `STORE_PUBLISHER_NAME`: Package/Properties/PublisherDisplayName
-   - `STORE_DISPLAY_NAME`: the reserved name, if it isn't "Notetaker"
+   - `STORE_DISPLAY_NAME`: only if the reserved name is not "Notetakers 0.4.0"
 4. Run the "Windows app" workflow and upload the `.msix` from its
    `Notetaker-Microsoft-Store-package` artifact in Partner Center.
 

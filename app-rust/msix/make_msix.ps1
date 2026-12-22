@@ -16,7 +16,8 @@ $ErrorActionPreference = "Stop"
 if (-not $Name) { $Name = "Notetaker.Test" }
 if (-not $Publisher) { $Publisher = "CN=Notetaker Test" }
 if (-not $PublisherName) { $PublisherName = "Notetaker Test" }
-if (-not $DisplayName) { $DisplayName = "Notetaker" }
+# The name reserved in Partner Center; the Store refuses any other.
+if (-not $DisplayName) { $DisplayName = "Notetakers 0.4.0" }
 
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 # The Store wants four numbers and keeps the last one for itself (always 0).
