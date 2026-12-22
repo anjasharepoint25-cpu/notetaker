@@ -2,29 +2,26 @@
 # Run "cargo tauri build" first. The package is unsigned on purpose: Microsoft
 # signs it when it is published in the Store.
 #
-# The identity comes from Partner Center (Product identity page). Without it the
-# package gets a test identity, which the Store refuses.
+# The identity below comes from Partner Center (Product identity page). It is not
+# secret: it is readable in every published package. The Store refuses any other.
 param(
-  [string]$Name = $env:STORE_PACKAGE_NAME,
-  [string]$Publisher = $env:STORE_PUBLISHER,
-  [string]$PublisherName = $env:STORE_PUBLISHER_NAME,
-  [string]$DisplayName = $env:STORE_DISPLAY_NAME,
+  [string]$Name = "Anja.Notetakers0.4.0",
+  [string]$Publisher = "CN=EAAB1917-EBB8-4ECD-AA56-10E611391231",
+  [string]$PublisherName = "Anja",
+  [string]$DisplayName = "Notetakers 0.4.0",
   [string]$OutDir = "$PSScriptRoot/../target/release/bundle/msix"
 )
 $ErrorActionPreference = "Stop"
 
-if (-not $Name) { $Name = "Notetaker.Test" }
-if (-not $Publisher) { $Publisher = "CN=Notetaker Test" }
-if (-not $PublisherName) { $PublisherName = "Notetaker Test" }
-# The name reserved in Partner Center; the Store refuses any other.
-if (-not $DisplayName) { $DisplayName = "Notetakers 0.4.0" }
-
 $root = (Resolve-Path "$PSScriptRoot/..").Path
-# The Store wants four numbers and keeps the last one for itself (always 0).
-$version = (Get-Content "$root/tauri.conf.json" -Raw | ConvertFrom-Json).version + ".0"
+# The Store wants four numbers, doesn't accept 0 as the first, and keeps the last
+# one for itself (always 0). So app version 0.4.0 becomes package version 1.4.0.0.
+$app = [version](Get-Content "$root/tauri.conf.json" -Raw | ConvertFrom-Json).version
+$version = "$($app.Major + 1).$($app.Minor).$($app.Build).0"
 
 $stage = Join-Path ([IO.Path]::GetTempPath()) "notetaker-msix"
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$OutDir/*.msix" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$stage/Assets", $OutDir | Out-Null
 Copy-Item "$root/target/release/notetaker.exe" $stage
 

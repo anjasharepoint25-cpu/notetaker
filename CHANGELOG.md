@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - The Windows build also makes a Microsoft Store package (`.msix`), which
   Microsoft signs for free (see `docs/windows-code-signing.md`).
+- A privacy policy, `PRIVACY.md`.
 
 ## [0.4.0] - 2026-12-22
 

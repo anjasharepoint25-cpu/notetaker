@@ -21,18 +21,21 @@ Three things to know first:
 An individual developer account is free; Microsoft checks an ID document. The
 "Windows app" workflow already builds the package and test-installs it.
 
-1. Sign up as an individual at <https://storedeveloper.microsoft.com>.
-2. In Partner Center, make a new app (MSIX) and reserve a name.
-3. Open the app's **Product identity** page and copy the values into GitHub, under
-   **Settings → Secrets and variables → Actions → Variables**:
-   - `STORE_PACKAGE_NAME`: Package/Identity/Name
-   - `STORE_PUBLISHER`: Package/Identity/Publisher (starts with `CN=`)
-   - `STORE_PUBLISHER_NAME`: Package/Properties/PublisherDisplayName
-   - `STORE_DISPLAY_NAME`: only if the reserved name is not "Notetakers 0.4.0"
-4. Run the "Windows app" workflow and upload the `.msix` from its
-   `Notetaker-Microsoft-Store-package` artifact in Partner Center.
+1. The name "Notetakers 0.4.0" is reserved in Partner Center. Its identity is filled
+   in at the top of `app-rust/msix/make_msix.ps1`.
+2. Download `Notetaker-Microsoft-Store-package` from the newest green "Windows app"
+   run and unzip it.
+3. In [Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview),
+   open the app, upload the `.msix` under **Packages**, fill in the other sections and
+   choose **Submit for certification**.
 
-The Store also asks for a privacy policy link, screenshots, and why the app needs
+The Store doesn't accept a version that starts with 0, so the package version is the
+app version with 1 added to the first number (app 0.4.0 is package 1.4.0.0).
+
+To pack for another Store account, pass its values to `make_msix.ps1` (`-Name`,
+`-Publisher`, `-PublisherName`, `-DisplayName`).
+
+The Store also asks for a privacy policy link ([PRIVACY.md](../PRIVACY.md)), screenshots, and why the app needs
 `runFullTrust` (it is a normal desktop app that records audio). An installer
 downloaded from GitHub stays unsigned and keeps showing the warning.
 
