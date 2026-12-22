@@ -5,12 +5,20 @@ name: Mac app
 
 on:
   workflow_dispatch:
+  # publishing a release on GitHub builds it again and attaches the file to it
+  release:
+    types: [published]
   push:
     paths:
       - "app-rust/**"
       - "recorder/**"
       - "src/notetaker/static/index.html"
       - ".github/workflows/macos.yml"
+
+# contents: write lets a release build attach its file to the release
+permissions:
+  contents: write
+  actions: read
 
 jobs:
   build:
@@ -45,3 +53,9 @@ jobs:
         with:
           name: Notetaker-Mac-dmg
           path: out/*.dmg
+
+      - name: Attach the disk image to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/*.dmg --clobber --repo "${{ github.repository }}"

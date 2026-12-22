@@ -48,7 +48,7 @@ recording to Google Gemini or Deepgram for speech-to-text (since 0.3.0).
 - **`minutes.rs`:** the Claude Code and API key engines. The API key engine is a
   raw HTTP POST to `/v1/messages`, because there is no official Rust SDK.
 - **`export.rs`:** Word export with docx-rs and PDF export with genpdf.
-- **`gemini.rs`, `deepgram.rs`:** speech-to-text in the cloud.
+- **`gemini.rs`, `deepgram.rs`, `elevenlabs.rs`, `groq.rs`, `assemblyai.rs`:** speech-to-text in the cloud.
 - **`recorder.rs`:** on Mac, the Swift recorder (the only way to record system
   sound there). On Windows, cpal for the microphone plus WASAPI loopback for the
   call sound.

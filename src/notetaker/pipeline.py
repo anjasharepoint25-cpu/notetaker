@@ -9,10 +9,13 @@ from datetime import datetime
 from pathlib import Path
 
 from . import speakers, store
+from .assemblyai import AssemblyAIError, transcribe_assemblyai
 from .claude_code import generate_minutes_via_claude_code
 from .deepgram import DeepgramError, transcribe_deepgram
+from .elevenlabs import ElevenLabsError, transcribe_elevenlabs
 from .export import to_docx, to_pdf
 from .gemini import GeminiError, transcribe_gemini
+from .groq import GroqError, transcribe_groq
 from .minutes import Language, MinutesError, generate_minutes, minutes_markdown
 from .terms import Corrector
 from .transcribe import (
@@ -86,28 +89,55 @@ Track = tuple[Path, str]  # (audio file, source label such as "Room" or "")
 def speech_to_text(
     meeting_id: str, path: str, glossary: list[str], progress: ProgressFn
 ) -> list[Segment]:
-    """Whisper on this computer, Gemini, or Deepgram, as chosen in Settings.
-    When Gemini fails (e.g. its free limit is reached) and a Deepgram key is
-    saved, Deepgram takes over."""
+    """Whisper on this computer, Gemini, Deepgram, ElevenLabs, Whisper on Groq
+    or AssemblyAI, as chosen in Settings. When Gemini fails (e.g. its free limit is
+    reached), Deepgram takes over if its key is saved, otherwise ElevenLabs if
+    its key is."""
     choice = store.read_transcriber()
-    if choice == "deepgram":
+
+    def deepgram() -> list[Segment]:
         store.update_meta(meeting_id, transcribed_with="deepgram")
         return transcribe_deepgram(path, store.read_deepgram_key(), glossary, progress)
+
+    def elevenlabs() -> list[Segment]:
+        store.update_meta(meeting_id, transcribed_with="elevenlabs")
+        return transcribe_elevenlabs(
+            path, store.read_elevenlabs_key(), glossary, progress
+        )
+
+    if choice == "deepgram":
+        return deepgram()
+    if choice == "elevenlabs":
+        return elevenlabs()
+    if choice == "groq":
+        store.update_meta(meeting_id, transcribed_with="groq")
+        return transcribe_groq(path, store.read_groq_key(), glossary, progress)
+    if choice == "assemblyai":
+        store.update_meta(meeting_id, transcribed_with="assemblyai")
+        return transcribe_assemblyai(
+            path, store.read_assemblyai_key(), glossary, progress
+        )
     if choice == "gemini":
         try:
             segs = transcribe_gemini(path, store.read_gemini_key(), progress=progress)
             store.update_meta(meeting_id, transcribed_with="gemini")
             return segs
         except GeminiError as exc:
-            if not store.read_deepgram_key():
+            backup = (
+                ("Deepgram", deepgram)
+                if store.read_deepgram_key()
+                else ("ElevenLabs", elevenlabs)
+                if store.read_elevenlabs_key()
+                else None
+            )
+            if backup is None:
                 raise
             store.update_meta(
                 meeting_id,
                 gemini_problem=str(exc),
-                message="Gemini didn't work, so Deepgram takes over…",
+                message=f"Gemini didn't work, so {backup[0]} takes over…",
             )
-        store.update_meta(meeting_id, transcribed_with="deepgram")
-        return transcribe_deepgram(path, store.read_deepgram_key(), glossary, progress)
+            return backup[1]()
     store.update_meta(meeting_id, transcribed_with="local")
     return transcribe(path, glossary, progress=progress)
 
@@ -151,9 +181,15 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
             store.update_meta(meeting_id, message="Recognizing speakers…")
             first = 1
             for path, label in tracks:
-                if label != "Me" and per_track.get(label):
+                segs = per_track.get(label) or []
+                if label == "Me":
+                    for seg in segs:
+                        seg.speaker = ""
+                elif any(seg.speaker for seg in segs):  # told apart in the cloud
+                    first += speakers.renumber(segs, first)
+                elif segs:
                     audio = normalize(load_audio(str(path)))
-                    first += speakers.label_track(audio, per_track[label], first)
+                    first += speakers.label_track(audio, segs, first)
         if "Online" in per_track:
             for local in ("Room", "Me"):
                 if local in per_track:
@@ -171,7 +207,14 @@ def process(meeting_id: str, tracks: list[Track], language: Language) -> None:
             )
             return
         write_minutes(meeting_id, language)
-    except (MinutesError, GeminiError, DeepgramError) as exc:
+    except (
+        MinutesError,
+        GeminiError,
+        DeepgramError,
+        ElevenLabsError,
+        GroqError,
+        AssemblyAIError,
+    ) as exc:
         store.update_meta(meeting_id, status="error", error=str(exc))
     except Exception as exc:  # show any failure on screen instead of hanging
         (folder / "error.log").write_text(traceback.format_exc(), encoding="utf-8")

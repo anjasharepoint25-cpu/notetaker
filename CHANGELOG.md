@@ -4,8 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Fixed
+
+- Windows: writing minutes with a Claude Code login installed through npm
+  failed with "batch file arguments are invalid". The app now runs the
+  `claude.exe` behind npm's `claude.cmd` directly.
+
 ### Added
 
+- Publishing a release on GitHub builds the Windows installer and the Mac
+  disk image and attaches both to the release.
+- ElevenLabs Scribe (`scribe_v3`) as a speech-to-text choice under Settings,
+  on Mac (Python) and Windows/Mac (Rust). Works with a free ElevenLabs key. It
+  runs in Indonesian, gets Names & terms as key terms (top 50), and tells the
+  speakers apart itself, so the recording goes in one piece. Misheard terms
+  are fixed afterwards as for the other transcribers. With Gemini chosen and
+  no Deepgram key saved, ElevenLabs takes over when Gemini fails.
+- Groq (Whisper large-v3) as a speech-to-text choice, on both apps. Free key,
+  very fast; pieces of 10 minutes in Indonesian with Names & terms as a
+  spelling hint. When the free hourly limit (30 minutes of audio) is reached,
+  Notetaker waits as long as Groq asks and carries on. Speakers are told apart
+  on the computer as with Whisper.
+- AssemblyAI as a speech-to-text choice, on both apps (new accounts get free
+  credit). The newest model with Universal-2 as fallback, Indonesian, Names &
+  terms as key terms (sent again without them if refused), and its own
+  speaker labels; the recording goes in one piece.
 - Misheard names and terms are fixed in the transcript before the minutes are
   written, on Mac (Python) and Windows/Mac (Rust), for every transcriber:
   spelled-out acronyms ("R U P T L", "er u pe te el" -> RUPTL), a term with
